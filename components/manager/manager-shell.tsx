@@ -127,7 +127,7 @@ export function ManagerShell({
         <main className="min-w-0 flex-1 p-4 pb-24 lg:p-8 lg:pb-8">{children}</main>
       </div>
 
-      <MobileTabBar onMore={() => setMobileNavOpen(true)} moreOpen={mobileNavOpen} moreAttention={newQuoteRequests > 0} />
+      <MobileTabBar onMore={() => setMobileNavOpen(true)} moreOpen={mobileNavOpen} quoteBadge={newQuoteRequests} />
     </div>
   );
 }
