@@ -7,6 +7,7 @@
 export const CHANNELS = {
   production: "production",
   materialRequests: "material-requests",
+  quoteRequests: "quote-requests",
   notifications: "notifications",
 } as const;
 

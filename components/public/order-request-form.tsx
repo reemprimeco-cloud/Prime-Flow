@@ -22,11 +22,13 @@ import type { z } from "zod";
 
 import { createOrderRequestSchema, type OrderRequestLanguage } from "@/lib/validation/order-request";
 import { submitOrderRequest } from "@/lib/actions/order-request";
+import { QUOTE_PRODUCT_KEYS, QUOTE_PRODUCTS, isQuoteProductKey } from "@/lib/quote-requests/products";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { FileUpload } from "@/components/shared/file-upload";
 import { DESIGN_FILE_ACCEPT, getFileKind, MAX_TOTAL_UPLOAD_BYTES } from "@/lib/files/constants";
@@ -35,14 +37,12 @@ import { cn } from "@/lib/utils";
 type OrderRequestValues = z.input<ReturnType<typeof createOrderRequestSchema>>;
 type OrderRequestInput = z.infer<ReturnType<typeof createOrderRequestSchema>>;
 
+const emptyItem = { product: "", size: "", quantity: 1, notes: "" };
+
 const emptyValues: OrderRequestValues = {
   customerName: "",
   customerMobile: "",
-  product: "",
-  paper: "",
-  paperSize: "",
-  quantity: 1,
-  finishing: "",
+  items: [emptyItem],
   fulfillmentType: "pickup",
   deliveryDate: "",
   deliveryTime: "",
@@ -52,8 +52,6 @@ const emptyValues: OrderRequestValues = {
   deliveryBlock: "",
   deliveryStreet: "",
   deliveryBuildingNumber: "",
-  notes: "",
-  items: [],
 };
 
 /**
@@ -111,22 +109,25 @@ function saveRemembered(values: OrderRequestInput) {
 const STRINGS = {
   ar: {
     dir: "rtl" as const,
-    title: "طلب طباعة جديد",
-    subtitle: "عبّي التفاصيل وبنأكد طلبك عبر واتساب",
+    title: "طلب عرض سعر",
+    subtitle: "عبّي التفاصيل وبنرسل لك عرض السعر عبر واتساب",
     yourDetails: "بياناتك",
     yourName: "الاسم الكامل",
     namePlaceholder: "مثال: أحمد العتيبي",
     mobile: "رقم الجوال",
     mobilePlaceholder: "5000 1111",
     whatToPrint: "شنو حابين تطبعون؟",
-    product: "نوع الطلب",
-    productPlaceholder: "مثال: كروت شخصية",
-    quantity: "الكمية",
-    details: "تفاصيل إضافية (اختياري)",
-    detailsPlaceholder: "الورق، المقاس، التشطيب، أو أي ملاحظة ثانية",
-    additionalItems: "أصناف إضافية (اختياري)",
-    addItem: "إضافة صنف",
     item: "الصنف",
+    product: "المنتج",
+    productPlaceholder: "اختاروا المنتج",
+    size: "المقاس",
+    sizeExample: "مثال:",
+    sizePlaceholderDefault: "اختاروا المنتج أول",
+    quantity: "الكمية",
+    notes: "ملاحظات / إضافات (اختياري)",
+    notesRequired: "ملاحظات / إضافات",
+    notesHint: "اكتبوا أي شي تبونه: لامنيشن، وجهين، قص خاص، تصميم...",
+    addItem: "إضافة صنف",
     delivery: "التسليم",
     deliveryHint: "لو ما تعرفون بعد، اتركوها فاضية وبنتفق معكم على الموعد المناسب.",
     date: "التاريخ المفضل (اختياري)",
@@ -147,12 +148,12 @@ const STRINGS = {
     mapLink: "رابط الموقع (اختياري)",
     mapLinkPlaceholder: "الصقوا رابط قوقل مابس",
     attachments: "المرفقات (اختياري)",
-    attachmentsLabel: "التصميم أو صور للمطلوب",
-    uploadHint: "اضغطوا لإرفاق صور أو ملفات التصميم",
+    attachmentsLabel: "ملف التصميم أو صورة مرجعية",
+    uploadHint: "اضغطوا لإرفاق ملف التصميم أو صورة مرجعية",
     submit: "إرسال الطلب",
     submitting: "جاري الإرسال...",
-    received: "تم استلام طلبك",
-    receivedBody: "شكراً لك! فريقنا بيراجع طلبك ويأكده معك عبر واتساب قريباً.",
+    received: "وصلنا طلبك",
+    receivedBody: "وصلنا طلبك وبنرد عليك بعرض سعر.",
     another: "إرسال طلب ثاني",
     genericError: "صار خطأ، حاولوا مرة ثانية.",
     filesTooLarge: "حجم الملفات المرفقة كبير — شيلوا ملف وحاولوا مرة ثانية، أو أرسلوه لنا عبر واتساب أو الإيميل.",
@@ -160,22 +161,25 @@ const STRINGS = {
   },
   en: {
     dir: "ltr" as const,
-    title: "New Print Request",
-    subtitle: "Fill in the details and we'll confirm your order over WhatsApp",
+    title: "Request a Quote",
+    subtitle: "Fill in the details and we'll send your quote over WhatsApp",
     yourDetails: "Your Details",
     yourName: "Your Name",
     namePlaceholder: "e.g. Ahmad Al-Otaibi",
     mobile: "Mobile Number",
     mobilePlaceholder: "5000 1111",
     whatToPrint: "What do you need printed?",
-    product: "Product",
-    productPlaceholder: "e.g. Business Cards",
-    quantity: "Quantity",
-    details: "Order details (optional)",
-    detailsPlaceholder: "Paper, size, finishing — or anything else we should know",
-    additionalItems: "Additional Items (optional)",
-    addItem: "Add Item",
     item: "Item",
+    product: "Product",
+    productPlaceholder: "Choose a product",
+    size: "Size",
+    sizeExample: "e.g.",
+    sizePlaceholderDefault: "Choose a product first",
+    quantity: "Quantity",
+    notes: "Notes / extras (optional)",
+    notesRequired: "Notes / extras",
+    notesHint: "Write anything you want: lamination, double-sided, special cutting, design...",
+    addItem: "Add Item",
     delivery: "Delivery",
     deliveryHint: "Not sure yet? Leave it blank and we'll agree on a time with you.",
     date: "Preferred Date (optional)",
@@ -196,12 +200,12 @@ const STRINGS = {
     mapLink: "Map Location Link (optional)",
     mapLinkPlaceholder: "Paste a Google Maps link",
     attachments: "Attachments (optional)",
-    attachmentsLabel: "Your design, or photos of what you need",
-    uploadHint: "Tap to attach photos or design files",
+    attachmentsLabel: "Your design file, or a reference photo",
+    uploadHint: "Tap to attach your design file or a reference photo",
     submit: "Submit Request",
     submitting: "Submitting...",
     received: "Request received",
-    receivedBody: "Thanks! Our team will review your request and confirm your order over WhatsApp shortly.",
+    receivedBody: "We received your request and will reply with a quote.",
     another: "Submit another request",
     genericError: "Something went wrong. Please try again.",
     filesTooLarge: "Attached files are too large together — remove a file and try again, or send it to us over WhatsApp or email.",
@@ -213,7 +217,7 @@ export function OrderRequestForm() {
   const [lang, setLang] = useState<OrderRequestLanguage>("ar");
   const t = STRINGS[lang];
 
-  const [submitted, setSubmitted] = useState<{ orderNumber: string } | null>(null);
+  const [submitted, setSubmitted] = useState<{ requestNumber: string } | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -244,6 +248,7 @@ export function OrderRequestForm() {
     control,
     name: "items",
   });
+  const watchedItems = watch("items");
 
   const onSubmit = async (values: OrderRequestInput) => {
     const totalBytes = attachments.reduce((sum, file) => sum + file.size, 0);
@@ -257,11 +262,7 @@ export function OrderRequestForm() {
       const fd = new FormData();
       fd.set("customerName", values.customerName);
       fd.set("customerMobile", values.customerMobile);
-      fd.set("product", values.product);
-      fd.set("paper", values.paper ?? "");
-      fd.set("paperSize", values.paperSize ?? "");
-      fd.set("quantity", String(values.quantity));
-      fd.set("finishing", values.finishing ?? "");
+      fd.set("items", JSON.stringify(values.items));
       fd.set("fulfillmentType", values.fulfillmentType);
       fd.set("deliveryDate", values.deliveryDate ?? "");
       fd.set("deliveryTime", values.deliveryTime ?? "");
@@ -271,8 +272,6 @@ export function OrderRequestForm() {
       fd.set("deliveryBlock", values.deliveryBlock ?? "");
       fd.set("deliveryStreet", values.deliveryStreet ?? "");
       fd.set("deliveryBuildingNumber", values.deliveryBuildingNumber ?? "");
-      fd.set("notes", values.notes ?? "");
-      fd.set("items", JSON.stringify(values.items));
       fd.set("preferredLanguage", lang);
       // One box for the customer; photos land with product images (they're
       // the card thumbnail), everything else with design files.
@@ -317,7 +316,7 @@ export function OrderRequestForm() {
             <CheckCircle2 className="size-8" />
           </div>
           <div>
-            <p className="font-mono text-sm font-bold text-secondary">{submitted.orderNumber}</p>
+            <p className="font-mono text-sm font-bold text-secondary">{submitted.requestNumber}</p>
             <p className="mt-1 text-lg font-bold text-foreground">{t.received}</p>
             <p className="mt-1 text-sm text-muted-foreground">{t.receivedBody}</p>
           </div>
@@ -383,60 +382,94 @@ export function OrderRequestForm() {
           <Separator />
 
           <SectionHeading icon={Printer} label={t.whatToPrint} />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label={t.product} error={errors.product?.message}>
-              <Input {...register("product")} aria-invalid={!!errors.product} placeholder={t.productPlaceholder} />
-            </Field>
-            <Field label={t.quantity} error={errors.quantity?.message}>
-              <Input type="number" inputMode="numeric" min={1} {...register("quantity")} aria-invalid={!!errors.quantity} />
-            </Field>
-            <Field label={t.details} className="sm:col-span-2">
-              <Textarea {...register("finishing")} rows={3} placeholder={t.detailsPlaceholder} />
-            </Field>
-          </div>
-
-          {itemFields.length > 0 && <Separator />}
-          {itemFields.length > 0 && (
-            <div className="flex flex-col gap-3">
-              <span className="text-xs font-bold text-muted-foreground uppercase">{t.additionalItems}</span>
-              {itemFields.map((field, index) => (
-                <div key={field.id} className="flex flex-col gap-3 rounded-xl border border-border p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-muted-foreground">
-                      {t.item} {index + 2}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-6 text-muted-foreground hover:text-destructive"
-                      onClick={() => removeItem(index)}
-                      aria-label={`Remove item ${index + 2}`}
+          <div className="flex flex-col gap-4">
+            {itemFields.map((field, index) => {
+              const itemErrors = errors.items?.[index];
+              const product = watchedItems?.[index]?.product;
+              const productInfo = isQuoteProductKey(product) ? QUOTE_PRODUCTS[product] : null;
+              const sizePlaceholder = productInfo
+                ? `${t.sizeExample} ${productInfo.sizeExample[lang]}`
+                : t.sizePlaceholderDefault;
+              return (
+                <div key={field.id} className="flex flex-col gap-4 rounded-xl border border-border p-4">
+                  {itemFields.length > 1 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-muted-foreground">
+                        {t.item} {index + 1}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 text-muted-foreground hover:text-destructive"
+                        onClick={() => removeItem(index)}
+                        aria-label={`${t.item} ${index + 1} — remove`}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field label={t.product} error={itemErrors?.product?.message} className="sm:col-span-2">
+                      <Controller
+                        control={control}
+                        name={`items.${index}.product`}
+                        render={({ field: productField }) => (
+                          <Select dir={t.dir} value={productField.value || undefined} onValueChange={productField.onChange}>
+                            <SelectTrigger aria-invalid={!!itemErrors?.product}>
+                              <SelectValue placeholder={t.productPlaceholder} />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {QUOTE_PRODUCT_KEYS.map((key) => (
+                                <SelectItem key={key} value={key}>
+                                  {QUOTE_PRODUCTS[key].label[lang]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      />
+                    </Field>
+                    <Field label={t.size} error={itemErrors?.size?.message}>
+                      <Input
+                        {...register(`items.${index}.size`)}
+                        aria-invalid={!!itemErrors?.size}
+                        placeholder={sizePlaceholder}
+                        dir="auto"
+                      />
+                    </Field>
+                    <Field label={t.quantity} error={itemErrors?.quantity?.message}>
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        {...register(`items.${index}.quantity`)}
+                        aria-invalid={!!itemErrors?.quantity}
+                      />
+                    </Field>
+                    <Field
+                      label={product === "other" ? t.notesRequired : t.notes}
+                      error={itemErrors?.notes?.message}
+                      className="sm:col-span-2"
                     >
-                      <X className="size-3.5" />
-                    </Button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label={t.product} error={errors.items?.[index]?.product?.message}>
-                      <Input {...register(`items.${index}.product`)} aria-invalid={!!errors.items?.[index]?.product} />
-                    </Field>
-                    <Field label={t.quantity} error={errors.items?.[index]?.quantity?.message}>
-                      <Input type="number" min={1} {...register(`items.${index}.quantity`)} aria-invalid={!!errors.items?.[index]?.quantity} />
-                    </Field>
-                    <Field label={t.details} className="sm:col-span-2">
-                      <Textarea {...register(`items.${index}.finishing`)} rows={2} placeholder={t.detailsPlaceholder} />
+                      <Textarea
+                        {...register(`items.${index}.notes`)}
+                        rows={3}
+                        aria-invalid={!!itemErrors?.notes}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">{t.notesHint}</p>
                     </Field>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
           <Button
             type="button"
             variant="outline"
             size="sm"
             className="w-fit gap-1.5"
-            onClick={() => appendItem({ product: "", paper: "", paperSize: "", quantity: 1, finishing: "" })}
+            onClick={() => appendItem({ ...emptyItem })}
           >
             <Plus className="size-3.5" /> {t.addItem}
           </Button>

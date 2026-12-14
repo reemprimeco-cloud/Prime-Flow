@@ -1,53 +1,110 @@
-# Public Order Request Form
+# Public Order Request Form → Quote Requests
 
-A public, unauthenticated page (`/order-request`) a customer can fill out
-themselves — name, mobile, product, quantity, delivery preference — and it
-lands directly in the Manager dashboard's queue as a real `new` order, no
-staff typing required.
+A public, unauthenticated page (`/order-request`) a customer fills in
+themselves. It does **not** create an order. It sends the manager a **quote
+request**: the shop prices it, sends the customer a quote, and the order
+reaches the production board later — through the QuickBooks invoice, once it
+is paid.
 
-## How it works
+```
+customer fills the form ─▶ quote request (manager only, push notification)
+        ─▶ manager copies it to the pricer, sends the quote on WhatsApp
+        ─▶ customer agrees ─▶ manager invoices in QuickBooks
+        ─▶ customer pays ─▶ order appears on the dashboard
+```
 
-1. A customer opens `https://<your-domain>/order-request`
-   (`app/order-request/page.tsx` + `components/public/order-request-form.tsx`)
-   and fills in the form.
-2. On submit, `submitOrderRequest` (`lib/actions/order-request.ts`) — no
-   auth required — validates the input (`orderRequestSchema`,
-   `lib/validation/order-request.ts`) and inserts a normal order row:
-   - `status: "new"`, `approved: false` — the same production-approval
-     gate every order goes through (see `docs/ARCHITECTURE.md`'s
-     "Production Approval Gate"). Because it's unapproved, **no employee
-     or customer notification fires yet** — the same deferred-notification
-     behavior added for the design approval flow (see
-     `docs/DESIGN_APPROVAL.md`).
-   - `created_by` (on `orders`) and `uploaded_by` (on any attached
-     `order_files`) are both `null` — there's no employee actor behind a
-     public submission (`0023_public_order_request.sql` made both columns
-     nullable for exactly this).
-3. The order just sits in the manager dashboard's New Orders queue,
-   identical to one an admin typed in by hand, until a manager reviews it —
-   checks the details, assigns employees, sets priority/delivery specifics
-   the form doesn't ask for — and approves it (or sends it through a
-   design approval link first). Approving is what actually notifies the
-   customer and any assigned employees.
+## The form
+
+Per item, four fields only:
+
+1. **Product** — chosen from a list: business cards, brochure / flyer, paper
+   sticker, waterproof sticker, UV sticker, booklet, notepad, paper bag, box,
+   calendar, roll-up / banner, or "something else" (then the notes are
+   required — they are all the shop has to go on).
+2. **Size** — free text, with an example for the chosen product as the
+   placeholder (e.g. `9×5.5 سم` for business cards). Required.
+3. **Quantity** — a whole number.
+4. **Notes / extras** — optional free text ("lamination, double-sided, special
+   cutting, design…").
+
+Plus an optional design file or reference photo; the customer's name and
+mobile; pickup or delivery (a structured Kuwait address when delivery — area,
+block, street, building — which is what Armada prices from); and an optional
+preferred date and time. "Add item" repeats the four fields.
+
+The form is bilingual (Arabic default, English toggle). After submitting the
+customer sees "We received your request and will reply with a quote" and a
+reference number (`Q-101`…). **No price is ever shown.**
+
+### Paper is internal
+
+The customer is never asked about paper or gsm. It is decided from the product
+(`lib/quote-requests/products.ts`) and shown to staff only:
+
+| Product | Paper |
+|---|---|
+| Business cards | 300–350 gsm |
+| Brochure / flyer | 170 gsm |
+| Stickers | the sticker type chosen (paper / waterproof / UV) |
+| Booklet | 170 gsm |
+| Notepad | 80 gsm |
+| Paper bag | 250 gsm |
+| Box | 300–350 gsm |
+| Calendar | 350 gsm |
+| Roll-up / banner | standard material |
+
+Change a row in `products.ts` and every request — old ones included — shows the
+new paper; it is derived at display time, not stored.
+
+## What happens on submit
+
+`submitOrderRequest` (`lib/actions/order-request.ts`, no auth):
+
+1. Validates (`lib/validation/order-request.ts`).
+2. Uploads any attachments to the private buckets under
+   `quote-requests/<request id>/` — *before* inserting, so a failed upload
+   saves nothing and a retry can't create a duplicate.
+3. Inserts the `quote_requests` row (+ `quote_request_files`).
+4. After the response: a Web Push to every admin ("طلب تسعير جديد Q-101 —
+   name — product"), and a realtime broadcast to refresh open pages.
+
+It does not touch `orders`, the board, stats, the TV, the audit log, or any
+customer/employee WhatsApp.
+
+## The manager page — `/quote-requests`
+
+Admin-only. A "Quote Requests" item in the nav with a red count of new
+requests (a dot on the mobile "More" tab). Filter by New / Quoted / Invoiced /
+Closed / All. Each request shows the customer, mobile, every item (product,
+size, quantity, **paper**, notes), the hand-over, and attachments, with:
+
+- **Copy request** — the whole request as plain Arabic text, with name and
+  mobile, ready to paste to the pricer.
+- **WhatsApp** — opens a chat with the customer (`wa.me`), so the manager
+  sends the quote from her own phone. No Meta template is needed.
+- **Mark quoted / Mark invoiced / Close / Reopen** — manual bookkeeping so the
+  list doesn't pile up. It never creates an order or touches QuickBooks.
 
 ## Getting the link to customers
 
 This app never sends the `/order-request` link itself — that's the
 **WhatsApp Business App's own auto-reply / greeting message / quick reply**
 feature (configured on your phone in the WhatsApp Business App, or in Meta
-Business Suite), completely separate from this app's Twilio integration.
-No Twilio Content Template, no Twilio involvement at all: set your
-auto-reply to a new incoming chat to include the link, e.g.
+Business Suite), completely separate from this app's Twilio integration. e.g.
 
 ```
-Thanks for reaching out! Submit your order details here and our team will confirm it shortly:
+Thanks for reaching out! Send us your request here and we'll reply with a quote:
 https://<your-domain>/order-request
 ```
 
-## What the form doesn't ask for
+## Notes
 
-Deliberately staff-only decisions, same reasoning as the "not built here"
-notes on the design approval flow — a manager fills these in when
-reviewing the request, not the customer: `priority` (always created
-`normal`), `preferredLanguage`/`whatsappEnabled` (defaulted `ar`/`true`),
-employee assignment, and Armada vs. internal delivery.
+- **Push needs set-up once per device**: the manager turns notifications on
+  from the sidebar's notification toggle, and the deployment needs the VAPID
+  keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`). Without either, the request is
+  still saved and listed — only the push is skipped.
+- When invoicing in QuickBooks, put the customer's mobile on the QuickBooks
+  customer: the order that arrives after payment takes its WhatsApp number
+  from there.
+- Requests that came in before this change are ordinary orders already on the
+  board; they are unaffected.

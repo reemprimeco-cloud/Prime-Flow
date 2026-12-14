@@ -27,9 +27,11 @@ interface MobileTabBarProps {
   onMore: () => void;
   /** True while the More drawer is open, so its tab reads as active. */
   moreOpen: boolean;
+  /** Something behind "More" needs attention (e.g. new quote requests) — shows a dot on the tab. */
+  moreAttention?: boolean;
 }
 
-export function MobileTabBar({ onMore, moreOpen }: MobileTabBarProps) {
+export function MobileTabBar({ onMore, moreOpen, moreAttention }: MobileTabBarProps) {
   const pathname = usePathname();
 
   return (
@@ -67,7 +69,12 @@ export function MobileTabBar({ onMore, moreOpen }: MobileTabBarProps) {
             moreOpen ? "text-secondary" : "text-muted-foreground"
           )}
         >
-          <MoreHorizontal className="size-[22px] shrink-0" />
+          <span className="relative">
+            <MoreHorizontal className="size-[22px] shrink-0" />
+            {moreAttention && (
+              <span aria-hidden className="absolute -top-0.5 -right-1 size-2.5 rounded-full bg-destructive ring-2 ring-card" />
+            )}
+          </span>
           <span className="text-xs font-medium leading-none">More</span>
         </button>
       </div>

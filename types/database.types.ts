@@ -772,6 +772,115 @@ export type Database = {
           },
         ]
       }
+      quote_request_files: {
+        Row: {
+          created_at: string
+          file_name: string
+          file_type: Database["public"]["Enums"]["order_file_type"]
+          id: string
+          quote_request_id: string
+          storage_path: string
+        }
+        Insert: {
+          created_at?: string
+          file_name: string
+          file_type: Database["public"]["Enums"]["order_file_type"]
+          id?: string
+          quote_request_id: string
+          storage_path: string
+        }
+        Update: {
+          created_at?: string
+          file_name?: string
+          file_type?: Database["public"]["Enums"]["order_file_type"]
+          id?: string
+          quote_request_id?: string
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quote_request_files_quote_request_id_fkey"
+            columns: ["quote_request_id"]
+            isOneToOne: false
+            referencedRelation: "quote_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quote_requests: {
+        Row: {
+          created_at: string
+          customer_mobile: string
+          customer_name: string
+          delivery_address: string | null
+          delivery_area: string | null
+          delivery_block: string | null
+          delivery_building_number: string | null
+          delivery_map_link: string | null
+          delivery_street: string | null
+          fulfillment_type: Database["public"]["Enums"]["order_fulfillment_type"]
+          handled_at: string | null
+          handled_by: string | null
+          id: string
+          items: Json
+          preferred_date: string | null
+          preferred_language: Database["public"]["Enums"]["order_language"]
+          preferred_time: string | null
+          request_seq: number
+          status: Database["public"]["Enums"]["quote_request_status"]
+        }
+        Insert: {
+          created_at?: string
+          customer_mobile: string
+          customer_name: string
+          delivery_address?: string | null
+          delivery_area?: string | null
+          delivery_block?: string | null
+          delivery_building_number?: string | null
+          delivery_map_link?: string | null
+          delivery_street?: string | null
+          fulfillment_type?: Database["public"]["Enums"]["order_fulfillment_type"]
+          handled_at?: string | null
+          handled_by?: string | null
+          id?: string
+          items?: Json
+          preferred_date?: string | null
+          preferred_language?: Database["public"]["Enums"]["order_language"]
+          preferred_time?: string | null
+          request_seq?: number
+          status?: Database["public"]["Enums"]["quote_request_status"]
+        }
+        Update: {
+          created_at?: string
+          customer_mobile?: string
+          customer_name?: string
+          delivery_address?: string | null
+          delivery_area?: string | null
+          delivery_block?: string | null
+          delivery_building_number?: string | null
+          delivery_map_link?: string | null
+          delivery_street?: string | null
+          fulfillment_type?: Database["public"]["Enums"]["order_fulfillment_type"]
+          handled_at?: string | null
+          handled_by?: string | null
+          id?: string
+          items?: Json
+          preferred_date?: string | null
+          preferred_language?: Database["public"]["Enums"]["order_language"]
+          preferred_time?: string | null
+          request_seq?: number
+          status?: Database["public"]["Enums"]["quote_request_status"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quote_requests_handled_by_fkey"
+            columns: ["handled_by"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -833,6 +942,7 @@ export type Database = {
       order_fulfillment_type: "pickup" | "delivery"
       order_language: "ar" | "en"
       order_priority: "normal" | "urgent"
+      quote_request_status: "new" | "quoted" | "invoiced" | "closed"
       order_status:
         | "new"
         | "in_progress"
@@ -1027,6 +1137,7 @@ export const Constants = {
       order_fulfillment_type: ["pickup", "delivery"],
       order_language: ["ar", "en"],
       order_priority: ["normal", "urgent"],
+      quote_request_status: ["new", "quoted", "invoiced", "closed"],
       order_status: [
         "new",
         "in_progress",
@@ -1056,6 +1167,7 @@ export type OrderDeliveryProvider = Database["public"]["Enums"]["order_delivery_
 export type MaterialType = Database["public"]["Enums"]["material_type"]
 export type MaterialPriority = Database["public"]["Enums"]["material_priority"]
 export type MaterialRequestStatus = Database["public"]["Enums"]["material_request_status"]
+export type QuoteRequestStatus = Database["public"]["Enums"]["quote_request_status"]
 export type NotificationReceiver = Database["public"]["Enums"]["notification_receiver"]
 export type NotificationStatus = Database["public"]["Enums"]["notification_status"]
 export type NotificationChannel = Database["public"]["Enums"]["notification_channel"]

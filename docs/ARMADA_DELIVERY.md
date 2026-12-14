@@ -95,12 +95,13 @@ relying on it for real pricing.
 Prime Flow collects these four fields (`delivery_area`, `delivery_block`,
 `delivery_street`, `delivery_building_number` — see
 `0025_armada_structured_address.sql`) directly from whoever creates the
-order — the customer on the public order-request form
-(`components/public/order-request-form.tsx`, required there once "Delivery"
-is selected) or staff on the internal order form
-(`components/orders/order-form.tsx`) — so a delivery order already has
+order — staff on the internal order form
+(`components/orders/order-form.tsx`), or the customer on the public
+order-request form (`components/public/order-request-form.tsx`, required there
+once "Delivery" is selected; it lands on the quote request, where the manager
+reads it when entering the order) — so a delivery order already has
 everything `dispatchArmadaDelivery` needs by the time it reaches
-`ready_delivery`, with no manual re-entry. The existing free-text
+`ready_delivery`. The existing free-text
 `delivery_address` and `delivery_map_link` fields stay too, for human
 readers (drivers, staff) and as a fallback.
 
