@@ -18,6 +18,7 @@ interface DashboardBoardProps {
   onAssign: (order: OrderListItem) => void;
   onApprove: (order: OrderListItem) => void;
   onMarkDesignApproved: (order: OrderListItem) => void;
+  onRemind: (order: OrderListItem) => void;
   selectedIds: Set<string>;
   onToggleSelect: (id: string) => void;
 }
@@ -53,6 +54,7 @@ export function DashboardBoard({
   onAssign,
   onApprove,
   onMarkDesignApproved,
+  onRemind,
   selectedIds,
   onToggleSelect,
 }: DashboardBoardProps) {
@@ -95,6 +97,7 @@ export function DashboardBoard({
                     onAssign={onAssign}
                     onApprove={onApprove}
                     onMarkDesignApproved={onMarkDesignApproved}
+                    onRemind={onRemind}
                   />
                 ))}
               </div>

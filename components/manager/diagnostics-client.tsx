@@ -79,7 +79,11 @@ export function DiagnosticsClient({ initialSnapshot }: { initialSnapshot: Diagno
     try {
       const result = await importQuickBooksInvoiceByNumber(number);
       if (result.status === "imported") {
-        toast.success(`Invoice #${number} imported as order ${result.orderNumber}`);
+        toast.success(
+          result.awaitingPayment
+            ? `Invoice #${number} imported as order ${result.orderNumber} — nothing paid yet, so it's in Awaiting payment until it is`
+            : `Invoice #${number} imported as order ${result.orderNumber}`
+        );
         setInvoiceNumber("");
       } else if (result.status === "already_imported") {
         toast.info(`Invoice #${number} is already order ${result.orderNumber}`);

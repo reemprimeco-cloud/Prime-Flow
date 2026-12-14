@@ -31,6 +31,7 @@ import {
   notifyEmployeeJobCancelled,
   notifyEmployeeJobReassigned,
   notifyOrderCreated,
+  notifyOrderStatusChanged,
 } from "@/lib/notifications/service";
 import { DEFAULT_NOTIFICATION_PREFERENCES, normalizeNotificationPreferences } from "@/lib/notifications/constants";
 import type { NotificationPreferences } from "@/lib/notifications/constants";
@@ -97,6 +98,11 @@ export interface OrderListItem {
   thumbnailUrl: string | null;
   pendingMaterialTypes: MaterialType[];
   itemCount: number;
+  /** A QuickBooks order held off the board until the customer pays something. */
+  awaitingPayment: boolean;
+  /** The QuickBooks invoice's total and what's still owed on it; null for orders without an invoice. */
+  invoiceTotal: number | null;
+  invoiceBalance: number | null;
 }
 
 export interface OrderItemDetail {
@@ -212,7 +218,7 @@ export interface CompletedOrderFilters {
 const DASHBOARD_COMPLETED_STATUSES: OrderStatus[] = ["collected", "delivered", "completed"];
 
 const ORDER_LIST_SELECT =
-  "id, order_number, customer_name, customer_mobile, product, paper, paper_size, quantity, finishing, print_settings, priority, delivery_date, delivery_time, status, fulfillment_type, delivery_provider, notes, whatsapp_enabled, preferred_language, approved, design_approval_status";
+  "id, order_number, customer_name, customer_mobile, product, paper, paper_size, quantity, finishing, print_settings, priority, delivery_date, delivery_time, status, fulfillment_type, delivery_provider, notes, whatsapp_enabled, preferred_language, approved, design_approval_status, awaiting_payment, invoice_total, invoice_balance";
 
 interface OrderListRow {
   id: string;
@@ -236,6 +242,9 @@ interface OrderListRow {
   preferred_language: OrderLanguage;
   approved: boolean;
   design_approval_status: DesignApprovalStatus;
+  awaiting_payment: boolean;
+  invoice_total: number | null;
+  invoice_balance: number | null;
 }
 
 /**
@@ -378,6 +387,8 @@ export interface DashboardBoardResult {
   readyDelivery: OrderListItem[];
   /** Collected/delivered orders whose completing transition happened today (Kuwait time) — clears itself the next day, no cron involved. */
   deliveredToday: OrderListItem[];
+  /** QuickBooks orders with nothing paid yet — kept off the stages above until a payment lands or a manager shows one anyway. */
+  awaitingPayment: OrderListItem[];
 }
 
 /**
@@ -411,6 +422,7 @@ export async function getDashboardBoard(
     readyPickup: [],
     readyDelivery: [],
     deliveredToday: [],
+    awaitingPayment: [],
   };
 
   let employeeOrderIds: string[] | null = null;
@@ -482,8 +494,9 @@ export async function getDashboardBoard(
 
   const items = await buildOrderListItems(supabase, allRows);
   const itemsById = new Map(items.map((i) => [i.id, i]));
+  const onBoard = (activeOrders ?? []).filter((o) => !o.awaiting_payment);
   const byStatus = (statuses: OrderStatus[]) =>
-    (activeOrders ?? [])
+    onBoard
       .filter((o) => statuses.includes(o.status))
       .map((o) => itemsById.get(o.id))
       .filter((i): i is OrderListItem => !!i);
@@ -495,6 +508,10 @@ export async function getDashboardBoard(
     readyPickup: byStatus(["ready_pickup"]),
     readyDelivery: byStatus(["ready_delivery"]),
     deliveredToday: deliveredTodayRows.map((o) => itemsById.get(o.id)).filter((i): i is OrderListItem => !!i),
+    awaitingPayment: (activeOrders ?? [])
+      .filter((o) => o.awaiting_payment)
+      .map((o) => itemsById.get(o.id))
+      .filter((i): i is OrderListItem => !!i),
   };
 }
 
@@ -584,6 +601,9 @@ async function buildOrderListItems(supabase: ServiceClient, orders: OrderListRow
       thumbnailUrl: thumbnailPath ? signedUrlByPath.get(thumbnailPath) ?? null : null,
       pendingMaterialTypes: pendingTypesByOrder.get(o.id) ?? [],
       itemCount: itemCountByOrder.get(o.id) ?? 0,
+      awaitingPayment: o.awaiting_payment,
+      invoiceTotal: o.invoice_total == null ? null : Number(o.invoice_total),
+      invoiceBalance: o.invoice_balance == null ? null : Number(o.invoice_balance),
     };
   });
 }
@@ -819,7 +839,9 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   const { data: rows, error } = await supabase
     .from("orders")
     .select("status, delivery_date, delivery_time, completed_at")
-    .eq("archived", false);
+    .eq("archived", false)
+    // Not on the production board yet, so not in its counts either.
+    .eq("awaiting_payment", false);
   if (error) throw new Error(error.message);
 
   const now = new Date();
@@ -1501,6 +1523,116 @@ export async function updateOrderStatus(
   const supabase = createServiceClient();
 
   await applyOrderStatusTransition(supabase, orderId, status, session.employeeId, session.fullName, deliveryProvider);
+}
+
+/** How long after one pickup reminder another is refused — a double tap shouldn't message a customer twice. */
+const PICKUP_REMINDER_COOLDOWN_MINUTES = 10;
+
+export type PickupReminderResult = { sent: true; customerName: string } | { sent: false; reason: string };
+
+/**
+ * "Send reminder" on an order that's ready but hasn't been collected:
+ * re-sends the customer the same "your order is ready for pickup" WhatsApp
+ * they got when it was marked ready. Returns a reason instead of throwing
+ * when it can't send, since a thrown error reaches the browser only as a
+ * generic message in production.
+ */
+export async function sendPickupReminder(orderId: string): Promise<PickupReminderResult> {
+  const session = await requireAdmin();
+  if (isDemoMode()) return { sent: false, reason: DEMO_WRITE_ERROR };
+  const supabase = createServiceClient();
+
+  const { data: order, error } = await supabase
+    .from("orders")
+    .select(
+      "order_number, customer_name, customer_mobile, product, delivery_date, delivery_time, status, whatsapp_enabled, preferred_channel, preferred_language, notification_preferences"
+    )
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error) return { sent: false, reason: error.message };
+  if (!order) return { sent: false, reason: "Order not found" };
+  if (order.status !== "ready_pickup") return { sent: false, reason: `${order.order_number} isn't waiting for pickup` };
+  if (!order.whatsapp_enabled) return { sent: false, reason: `WhatsApp is off for ${order.order_number}` };
+  if (!normalizeNotificationPreferences(order.notification_preferences).ready_for_pickup) {
+    return { sent: false, reason: `"Ready for pickup" messages are turned off for ${order.order_number}` };
+  }
+
+  const since = new Date(Date.now() - PICKUP_REMINDER_COOLDOWN_MINUTES * 60_000).toISOString();
+  const { count } = await supabase
+    .from("notification_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("order_id", orderId)
+    .eq("template_name", "order_ready_for_pickup")
+    .gte("created_at", since);
+  if ((count ?? 0) > 0) {
+    return { sent: false, reason: `${order.customer_name} was already messaged in the last ${PICKUP_REMINDER_COOLDOWN_MINUTES} minutes` };
+  }
+
+  await notifyOrderStatusChanged(
+    {
+      orderId,
+      orderNumber: order.order_number,
+      customerName: order.customer_name,
+      customerMobile: order.customer_mobile,
+      product: order.product,
+      deliveryDate: order.delivery_date,
+      deliveryTime: order.delivery_time,
+      whatsappEnabled: order.whatsapp_enabled,
+      preferredChannel: order.preferred_channel,
+      language: order.preferred_language,
+      notificationPreferences: order.notification_preferences,
+      toStatus: "ready_pickup",
+    },
+    session.employeeId,
+    session.fullName
+  );
+
+  await recordAuditLog({
+    actorId: session.employeeId,
+    actorName: session.fullName,
+    action: "order_updated",
+    entityType: "order",
+    entityId: orderId,
+    orderId,
+    newValue: { pickupReminderSent: true },
+  });
+
+  return { sent: true, customerName: order.customer_name };
+}
+
+/**
+ * "Show on board" for a QuickBooks order still waiting for its first
+ * payment — for a customer trusted to pay later. The order joins New like
+ * any other; a payment arriving afterwards only refreshes its balance.
+ */
+export async function releaseAwaitingPayment(orderId: string): Promise<void> {
+  const session = await requireAdmin();
+  if (isDemoMode()) throw new Error(DEMO_WRITE_ERROR);
+  const supabase = createServiceClient();
+
+  const { data: released, error } = await supabase
+    .from("orders")
+    .update({ awaiting_payment: false })
+    .eq("id", orderId)
+    .eq("awaiting_payment", true)
+    .select("order_number")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!released) return;
+
+  await runAfterResponse(`release ${released.order_number}`, async () => {
+    await recordAuditLog({
+      actorId: session.employeeId,
+      actorName: session.fullName,
+      action: "order_updated",
+      entityType: "order",
+      entityId: orderId,
+      orderId,
+      oldValue: { awaitingPayment: true },
+      newValue: { awaitingPayment: false, releasedBeforePayment: true },
+    });
+    await broadcast(CHANNELS.production, "order.updated", { orderId });
+  });
 }
 
 /**

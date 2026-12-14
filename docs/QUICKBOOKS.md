@@ -1,11 +1,11 @@
 # QuickBooks Online integration
 
-Every QuickBooks Online invoice becomes a new order on the board as soon as it is created, the same way a WooCommerce order does (`ARCHITECTURE.md`). Payment is not a gate: the shop invoices from QuickBooks and its payment-gateway integration settles the balance later. The order's notes hold only the invoice number and its payment state (`PAID`, or `NOT PAID — balance KWD 15`); the line description goes to the order's details/finishing field and the invoice memo (the template's terms) is dropped.
+Every QuickBooks Online invoice becomes an order as soon as it is created, the same way a WooCommerce order does (`ARCHITECTURE.md`). **Payment gates the board:** an invoice with nothing paid lands `awaiting_payment` — off the production board, stats and TV, in the dashboard's collapsed *Awaiting payment* list — and joins New on its first payment (any amount; a deposit is enough). A manager can release one early with *Show on board* (`releaseAwaitingPayment`) for a customer trusted to pay later. The order's notes hold only the invoice number and its payment state (`PAID`, `PARTLY PAID — balance KWD 119`, or `NOT PAID — balance KWD 238`), kept current as the invoice changes; `invoice_total` / `invoice_balance` mirror the invoice for the dashboard. The line description goes to the order's details/finishing field and the invoice memo (the template's terms) is dropped.
 
 ## Flow
 
 1. Intuit's webhook (`app/api/webhooks/quickbooks/route.ts`) is told an Invoice was created/updated — the payload carries only ids, never the invoice itself. The route verifies the `intuit-signature` HMAC against `QUICKBOOKS_WEBHOOK_VERIFIER`, acknowledges immediately, and runs the import after the response (`after()`) — Intuit expects a 2xx within a few seconds and retries otherwise.
-2. `lib/quickbooks/import.ts` fetches the invoice. Already imported (`orders.source_ref` = invoice id) → ignored; QuickBooks sends an update event for every change (sent, paid, closed, edited), so this is the common path.
+2. `lib/quickbooks/import.ts` fetches the invoice. Already imported (`orders.source_ref` = invoice id) → its total, balance and payment note are refreshed, and a first payment releases it onto the board (`syncInvoicePayment`); QuickBooks sends an update event for every change (sent, paid, closed, edited), so this is the common path. A **Payment** event is followed to the invoices it was applied to (`LinkedTxn`), which go through the same path — so a payment releases its order even if QuickBooks doesn't also report the invoice as updated. A refund never pulls an order back off the board.
 3. The customer record is fetched for the phone number (an invoice carries addresses but not a phone). `mapInvoiceToOrder` builds the order — pure, unit-tested.
 4. The order lands as `new`, `approved: false`, its `notes` naming the invoice and whether it is paid. No admin WhatsApp/push is sent for an import: the board updates in realtime, and the admin is the one who just raised the invoice.
 
@@ -35,7 +35,7 @@ Intuit Developer app (`developer.intuit.com`, signed in as the QuickBooks compan
 
 1. Create an app → *QuickBooks Online and Payments* → scope **Accounting**.
 2. **Keys & credentials → Production**: fill the required app URLs (the live dashboard URL works for all of them), add the redirect URI `https://flow.primekw.net/api/integrations/quickbooks/callback`, copy Client ID + Secret → `QUICKBOOKS_CLIENT_ID` / `QUICKBOOKS_CLIENT_SECRET`.
-3. **Webhooks → Production**: endpoint `https://flow.primekw.net/api/webhooks/quickbooks`, entity Invoice, operations Create + Update; copy the Verifier Token → `QUICKBOOKS_WEBHOOK_VERIFIER`.
+3. **Webhooks → Production**: endpoint `https://flow.primekw.net/api/webhooks/quickbooks`, entities **Invoice** and **Payment**, operations Create + Update; copy the Verifier Token → `QUICKBOOKS_WEBHOOK_VERIFIER`.
 4. Deploy, then **Diagnostics → Connect QuickBooks** (admin only; `app/api/integrations/quickbooks/connect` → Intuit → `.../callback`). Authorize the company once.
 
 ## Tokens

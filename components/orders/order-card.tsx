@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import Image from "next/image";
-import { ImageIcon, MoreVertical, Copy, Pencil, Trash2, Eye, CalendarClock, Store, Truck, ShieldAlert, FileClock, Users, CheckCircle2, MessageSquareWarning, ShieldCheck } from "lucide-react";
+import { ImageIcon, MoreVertical, Copy, Pencil, Trash2, Eye, CalendarClock, Store, Truck, ShieldAlert, FileClock, Users, CheckCircle2, MessageSquareWarning, ShieldCheck, BellRing } from "lucide-react";
 import { format, parseISO } from "date-fns";
 
 import { Card } from "@/components/ui/card";
@@ -62,6 +62,8 @@ interface OrderCardProps {
    * Shown in place of Start Production while the order is unapproved.
    */
   onApprove?: (order: OrderListItem) => void;
+  /** "Send reminder" — re-sends the ready-for-pickup message to a customer who hasn't collected. */
+  onRemind?: (order: OrderListItem) => void;
 }
 
 /** Which transitions get a button on the card, per current status. The rest stay in the drawer. */
@@ -85,6 +87,7 @@ export const OrderCard = memo(function OrderCard({
   onAssign,
   onMarkDesignApproved,
   onApprove,
+  onRemind,
 }: OrderCardProps) {
   // Start Production would be refused while the customer's design approval
   // is outstanding, so it isn't offered; the card shows the real next step.
@@ -95,6 +98,7 @@ export const OrderCard = memo(function OrderCard({
   const quickTargets =
     onQuickStatusChange && !blockedByDesign && !needsApproval ? QUICK_TARGETS[order.status] : undefined;
   const isInFlight = DELAYABLE_STATUSES.includes(order.status);
+  const canRemind = !!onRemind && order.status === "ready_pickup" && order.whatsappEnabled;
   const countdownColor = useCountdownColor(order.deliveryDate, order.deliveryTime);
 
   return (
@@ -249,7 +253,7 @@ export const OrderCard = memo(function OrderCard({
         )}
       </div>
 
-      {(quickTargets || onAssign || needsApproval || (blockedByDesign && onQuickStatusChange)) && (
+      {(quickTargets || onAssign || needsApproval || canRemind || (blockedByDesign && onQuickStatusChange)) && (
         <div
           // 44px tap targets on touch screens; the compact size stays for a mouse.
           className="flex flex-wrap items-center gap-2 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:px-3.5 pointer-coarse:[&_button]:text-sm"
@@ -298,6 +302,20 @@ export const OrderCard = memo(function OrderCard({
               size="sm"
               orderNumber={order.orderNumber}
             />
+          )}
+          {canRemind && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!!quickActionPending}
+              onClick={() => onRemind!(order)}
+              title="Resend the customer the 'ready for pickup' message."
+              className="gap-1"
+            >
+              <BellRing className="size-3.5" />
+              Send reminder
+            </Button>
           )}
           {onAssign && (order.status === "new" || order.status === "in_progress" || order.status === "waiting_materials") && (
             <Button

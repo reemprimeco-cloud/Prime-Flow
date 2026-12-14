@@ -562,6 +562,9 @@ export type Database = {
           paper: string | null
           paper_size: string | null
           print_settings: Json | null
+          awaiting_payment: boolean
+          invoice_balance: number | null
+          invoice_total: number | null
           preferred_channel: Database["public"]["Enums"]["notification_channel"]
           preferred_language: Database["public"]["Enums"]["order_language"]
           priority: Database["public"]["Enums"]["order_priority"]
@@ -611,6 +614,9 @@ export type Database = {
           paper?: string | null
           paper_size?: string | null
           print_settings?: Json | null
+          awaiting_payment?: boolean
+          invoice_balance?: number | null
+          invoice_total?: number | null
           preferred_channel?: Database["public"]["Enums"]["notification_channel"]
           preferred_language?: Database["public"]["Enums"]["order_language"]
           priority?: Database["public"]["Enums"]["order_priority"]
@@ -660,6 +666,9 @@ export type Database = {
           paper?: string | null
           paper_size?: string | null
           print_settings?: Json | null
+          awaiting_payment?: boolean
+          invoice_balance?: number | null
+          invoice_total?: number | null
           preferred_channel?: Database["public"]["Enums"]["notification_channel"]
           preferred_language?: Database["public"]["Enums"]["order_language"]
           priority?: Database["public"]["Enums"]["order_priority"]

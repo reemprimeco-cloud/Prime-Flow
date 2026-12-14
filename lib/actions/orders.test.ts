@@ -55,7 +55,7 @@ function resetSupabaseMock(responses: Record<string, Response[]>) {
 
 function makeBuilder(result: Response, record?: boolean) {
   const builder: Record<string, unknown> = {};
-  for (const method of ["select", "update", "insert", "delete", "eq", "in", "not", "or", "order", "range"]) {
+  for (const method of ["select", "update", "insert", "delete", "eq", "in", "not", "or", "order", "range", "gte"]) {
     builder[method] = (...args: unknown[]) => {
       if (record) recordedOrdersCalls.push({ method, args });
       return builder;
@@ -82,6 +82,8 @@ vi.mock("@/lib/supabase/server", () => ({
 import {
   approveOrder,
   createOrder,
+  releaseAwaitingPayment,
+  sendPickupReminder,
   getCompletedOrders,
   getOrders,
   setOrderAssignments,
@@ -432,5 +434,82 @@ describe("Dashboard quick action — approveOrder", () => {
     await expect(approveOrder("order-1")).rejects.toThrow("Unauthorized");
     mockIsDemoMode.mockReturnValue(true);
     await expect(approveOrder("order-1")).rejects.toThrow(/demo/i);
+  });
+});
+
+describe("Pickup reminder — sendPickupReminder", () => {
+  const READY_ORDER = {
+    order_number: "#1047",
+    customer_name: "Noura Al-Ajmi",
+    customer_mobile: "+96555066666",
+    product: "Birthday Party Flyers",
+    delivery_date: "2026-12-14",
+    delivery_time: "17:00",
+    status: "ready_pickup",
+    whatsapp_enabled: true,
+    preferred_channel: "whatsapp",
+    preferred_language: "ar",
+    notification_preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+  };
+
+  it("re-sends the same ready-for-pickup message", async () => {
+    resetSupabaseMock({
+      orders: [{ data: READY_ORDER, error: null }],
+      notification_logs: [{ data: null, error: null, count: 0 } as Response],
+    });
+
+    const result = await sendPickupReminder("order-1047");
+
+    expect(result).toEqual({ sent: true, customerName: "Noura Al-Ajmi" });
+    expect(mockNotifyOrderStatusChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ orderNumber: "#1047", toStatus: "ready_pickup", customerMobile: "+96555066666" }),
+      "admin-1",
+      "Rana Al-Fadhli"
+    );
+  });
+
+  it("won't message a customer twice within a few minutes", async () => {
+    resetSupabaseMock({
+      orders: [{ data: READY_ORDER, error: null }],
+      notification_logs: [{ data: null, error: null, count: 1 } as Response],
+    });
+
+    const result = await sendPickupReminder("order-1047");
+
+    expect(result.sent).toBe(false);
+    expect(mockNotifyOrderStatusChanged).not.toHaveBeenCalled();
+  });
+
+  it("says why when the order isn't waiting for pickup or WhatsApp is off", async () => {
+    resetSupabaseMock({ orders: [{ data: { ...READY_ORDER, status: "collected" }, error: null }] });
+    expect(await sendPickupReminder("order-1047")).toEqual({ sent: false, reason: "#1047 isn't waiting for pickup" });
+
+    resetSupabaseMock({ orders: [{ data: { ...READY_ORDER, whatsapp_enabled: false }, error: null }] });
+    expect(await sendPickupReminder("order-1047")).toEqual({ sent: false, reason: "WhatsApp is off for #1047" });
+    expect(mockNotifyOrderStatusChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe("Awaiting payment — releaseAwaitingPayment", () => {
+  it("puts a waiting order on the board and logs who did it", async () => {
+    resetSupabaseMock({ orders: [{ data: { order_number: "#1053" }, error: null }] });
+
+    await releaseAwaitingPayment("order-1053");
+
+    expect(recordedOrdersCalls).toEqual(
+      expect.arrayContaining([
+        { method: "update", args: [{ awaiting_payment: false }] },
+        { method: "eq", args: ["awaiting_payment", true] },
+      ])
+    );
+    expect(mockRecordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ newValue: { awaitingPayment: false, releasedBeforePayment: true } })
+    );
+  });
+
+  it("does nothing for an order that's no longer waiting", async () => {
+    resetSupabaseMock({ orders: [{ data: null, error: null }] });
+    await releaseAwaitingPayment("order-1053");
+    expect(mockRecordAuditLog).not.toHaveBeenCalled();
   });
 });

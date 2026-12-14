@@ -115,6 +115,10 @@ interface DemoOrderSeed {
   approved?: boolean;
   /** Customer design approval — defaults "not_sent" (see 0022_design_approval.sql); set to demo the "Send for Approval" flow. */
   designApprovalStatus?: DesignApprovalStatus;
+  /** A QuickBooks order still waiting for its first payment (off the board). */
+  awaitingPayment?: boolean;
+  invoiceTotal?: number;
+  invoiceBalance?: number;
 }
 
 /** Demo seeds don't carry an explicit fulfillment type — infer a plausible
@@ -133,7 +137,7 @@ const ORDER_SEEDS: DemoOrderSeed[] = [
     { id: "demo-order-4-item-3", product: "Shipping Labels", paper: "Sticker Vinyl", paperSize: "10x7cm", quantity: 1000, finishing: "", isReady: false },
   ] },
   { id: "demo-order-5", orderNumber: "#1046", customerName: "Al-Salam Bakery", customerMobile: "+96555055555", product: "Menu Cards", paper: "300gsm Silk", paperSize: "A4", quantity: 150, finishing: "Lamination", priority: "normal", status: "waiting_materials", offsetMinutes: 3 * 60, assignedTo: ["demo-emp-2"], assignedHoursAgo: 6, pendingMaterials: ["paper", "ink"], whatsappEnabled: true, preferredLanguage: "ar", notes: "" },
-  { id: "demo-order-6", orderNumber: "#1047", customerName: "Noura Al-Ajmi", customerMobile: "+96555066666", product: "Birthday Party Flyers", paper: "170gsm Gloss", paperSize: "A6", quantity: 300, finishing: "", priority: "normal", status: "ready_pickup", offsetMinutes: 110, assignedTo: ["demo-emp-4"], assignedHoursAgo: 8, pendingMaterials: [], whatsappEnabled: false, preferredLanguage: "ar", notes: "" },
+  { id: "demo-order-6", orderNumber: "#1047", customerName: "Noura Al-Ajmi", customerMobile: "+96555066666", product: "Birthday Party Flyers", paper: "170gsm Gloss", paperSize: "A6", quantity: 300, finishing: "", priority: "normal", status: "ready_pickup", offsetMinutes: 110, assignedTo: ["demo-emp-4"], assignedHoursAgo: 8, pendingMaterials: [], whatsappEnabled: true, preferredLanguage: "ar", notes: "" },
   { id: "demo-order-7", orderNumber: "#1048", customerName: "Gulf Marketing Co.", customerMobile: "+96555077777", product: "A-Frame Signs", paper: "5mm Foamboard", paperSize: "60x90cm", quantity: 6, finishing: "UV print", priority: "urgent", status: "ready_delivery", offsetMinutes: 30, assignedTo: ["demo-emp-3"], assignedHoursAgo: 7, pendingMaterials: ["ink"], whatsappEnabled: true, preferredLanguage: "en", notes: "" },
   { id: "demo-order-8", orderNumber: "#1049", customerName: "Yousef Al-Kandari", customerMobile: "+96555088888", product: "Business Cards", paper: "350gsm Matte", paperSize: "9x5cm", quantity: 250, finishing: "Spot UV", priority: "normal", status: "collected", offsetMinutes: -180, assignedTo: ["demo-emp-2"], assignedHoursAgo: 20, pendingMaterials: [], whatsappEnabled: true, preferredLanguage: "ar", notes: "" },
   { id: "demo-order-9", orderNumber: "#1050", customerName: "Deema Fashion", customerMobile: "+96555099999", product: "Clothing Tags", paper: "250gsm Card", paperSize: "5x8cm", quantity: 2000, finishing: "Hole punch, string", priority: "normal", status: "delivered", offsetMinutes: -600, assignedTo: ["demo-emp-1"], assignedHoursAgo: 30, pendingMaterials: [], whatsappEnabled: true, preferredLanguage: "en", notes: "" },
@@ -142,6 +146,7 @@ const ORDER_SEEDS: DemoOrderSeed[] = [
   { id: "demo-order-12", orderNumber: "#0998", customerName: "Kuwait Sports Club", customerMobile: "+96555030303", product: "Event Banners", paper: "Vinyl 13oz", paperSize: "300x100cm", quantity: 3, finishing: "Grommets", priority: "urgent", status: "completed", offsetMinutes: -9000, assignedTo: ["demo-emp-1"], assignedHoursAgo: 840, pendingMaterials: [], whatsappEnabled: false, preferredLanguage: "en", notes: "", completedDaysAgo: 35 },
   { id: "demo-order-13", orderNumber: "#1051", customerName: "Al-Noor School", customerMobile: "+96555040404", product: "Certificates", paper: "300gsm Card", paperSize: "A4", quantity: 100, finishing: "Gold foil", printSettings: { preset: "Gradebooklet", mediaType: "Matte coated 6 (257-300 g/m2)", paperSource: "multi_purpose_tray", paperSize: "33 x 48 cm", sides: "duplex_long", colorMode: "cmyk", layout: "booklet", bookletBinding: "right", fold: "saddle", staple: "saddle_stitch", mixedMedia: [{ kind: "front_cover", mediaType: "Matte coated 8 (326-350 g/m2)", paperSize: "33 x 23 cm", paperSource: "multi_purpose_tray", sides: "simplex", colorMode: "cmyk" }, { kind: "page_range", pages: "2-20", mediaType: "Plain 2 (91-105 g/m2)", paperSize: "33 x 23 cm", paperSource: "drawer_2", sides: "duplex_long" }] }, priority: "urgent", status: "new", offsetMinutes: 5 * 60, assignedTo: ["demo-emp-1"], assignedHoursAgo: 2, pendingMaterials: [], whatsappEnabled: true, preferredLanguage: "ar", notes: "Please double check the spelling list before printing." },
   { id: "demo-order-14", orderNumber: "#1052", customerName: "Fitness First Gym", customerMobile: "+96555050505", product: "Membership Cards", paper: "300gsm PVC-look Card", paperSize: "8.5x5.5cm", quantity: 500, finishing: "Lamination", priority: "normal", status: "new", offsetMinutes: 2 * 60, assignedTo: ["demo-emp-1"], assignedHoursAgo: 5, pendingMaterials: [], whatsappEnabled: true, preferredLanguage: "en", notes: "", approved: false },
+  { id: "demo-order-15", orderNumber: "#1053", customerName: "مقهى الركن", customerMobile: "+96555060606", product: "4oz Paper Cups", paper: "", paperSize: "", quantity: 2000, finishing: "1 colour logo", priority: "normal", status: "new", offsetMinutes: 2 * 24 * 60, assignedTo: [], assignedHoursAgo: 1, pendingMaterials: [], whatsappEnabled: true, preferredLanguage: "ar", notes: "QuickBooks invoice #2901: NOT PAID — balance KWD 120", approved: false, awaitingPayment: true, invoiceTotal: 120, invoiceBalance: 120 },
 ];
 
 function buildOrder(seed: DemoOrderSeed, now: Date): OrderListItem & { completedAt: Date | null; assignedAt: Date } {
@@ -174,6 +179,9 @@ function buildOrder(seed: DemoOrderSeed, now: Date): OrderListItem & { completed
     thumbnailUrl: null,
     pendingMaterialTypes: seed.pendingMaterials,
     itemCount: seed.items?.length ?? 0,
+    awaitingPayment: seed.awaitingPayment ?? false,
+    invoiceTotal: seed.invoiceTotal ?? null,
+    invoiceBalance: seed.invoiceBalance ?? null,
     completedAt,
     assignedAt: subHours(now, seed.assignedHoursAgo),
   };
@@ -299,6 +307,14 @@ export function getDemoDashboardBoard(
     );
   }
 
+  const awaiting = orders.filter((o) => o.awaitingPayment);
+  orders = orders.filter((o) => !o.awaitingPayment);
+  const strip = (order: (typeof orders)[number]) => {
+    const { completedAt, assignedAt, ...listItem } = order;
+    void completedAt;
+    void assignedAt;
+    return listItem;
+  };
   const toListItems = (statuses: OrderStatus[]) =>
     orders
       .filter((o) => statuses.includes(o.status))
@@ -317,6 +333,7 @@ export function getDemoDashboardBoard(
     readyPickup: toListItems(["ready_pickup"]),
     readyDelivery: toListItems(["ready_delivery"]),
     deliveredToday: toListItems(["collected", "delivered"]),
+    awaitingPayment: awaiting.map(strip),
   };
 }
 
@@ -368,7 +385,7 @@ function isCurrentMonth(date: Date, now: Date) {
 
 export function getDemoDashboardStats(): DashboardStats {
   const now = new Date();
-  const orders = getAllDemoOrders(now);
+  const orders = getAllDemoOrders(now).filter((o) => !o.awaitingPayment);
 
   const stats: DashboardStats = {
     new: 0,
@@ -985,7 +1002,7 @@ const WEEK_BASELINE_COUNTS = [4, 6, 7, 8, 5, 6, 3];
 
 export function getDemoTvBoard(): TvBoardData {
   const now = new Date();
-  const orders = getAllDemoOrders(now);
+  const orders = getAllDemoOrders(now).filter((o) => !o.awaitingPayment);
   const activeRows = orders.filter((o) => o.status !== "completed");
 
   const workingEmployeeIds = new Set<string>();

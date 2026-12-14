@@ -270,6 +270,26 @@ export async function findInvoiceByDocNumber(supabase: ServiceClient, docNumber:
   return body?.QueryResponse?.Invoice?.[0] ?? null;
 }
 
+/** A received payment and the transactions it was applied to (LinkedTxn with TxnType "Invoice"). */
+export interface QboPayment {
+  Id: string;
+  TotalAmt?: number;
+  Line?: { Amount?: number; LinkedTxn?: { TxnId?: string; TxnType?: string }[] }[];
+}
+
+export async function fetchPayment(supabase: ServiceClient, paymentId: string): Promise<QboPayment | null> {
+  const body = await apiGet<{ Payment?: QboPayment }>(supabase, `/payment/${encodeURIComponent(paymentId)}`);
+  return body?.Payment ?? null;
+}
+
+/** Ids of the invoices a payment was applied to. */
+export function paidInvoiceIds(payment: QboPayment): string[] {
+  const ids = (payment.Line ?? []).flatMap((line) =>
+    (line.LinkedTxn ?? []).filter((txn) => txn.TxnType === "Invoice" && txn.TxnId).map((txn) => txn.TxnId!)
+  );
+  return [...new Set(ids)];
+}
+
 export async function fetchCustomer(supabase: ServiceClient, customerId: string): Promise<QboCustomer | null> {
   const body = await apiGet<{ Customer?: QboCustomer }>(supabase, `/customer/${encodeURIComponent(customerId)}`);
   return body?.Customer ?? null;
