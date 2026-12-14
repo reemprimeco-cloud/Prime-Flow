@@ -1,0 +1,151 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+
+import { requireAdmin } from "@/lib/auth/guards";
+import { createServiceClient } from "@/lib/supabase/server";
+import { broadcast, CHANNELS } from "@/lib/realtime/channels";
+import { isDemoMode } from "@/lib/demo/mode";
+import { getDemoQuoteRequests } from "@/lib/demo/data";
+import { signUrls } from "@/lib/actions/orders";
+import { formatQuoteNumber, parseQuoteItems, type QuoteRequestItem } from "@/lib/quote-requests/format";
+import type { OrderFileType, QuoteRequestStatus } from "@/types/database.types";
+
+const DEMO_WRITE_ERROR = "This is a read-only demo — writes are disabled.";
+
+export interface QuoteRequestFile {
+  id: string;
+  name: string;
+  fileType: OrderFileType;
+  /** Short-lived signed URL; null when the file couldn't be signed. */
+  url: string | null;
+}
+
+export interface QuoteRequestListItem {
+  id: string;
+  requestNumber: string;
+  customerName: string;
+  customerMobile: string;
+  preferredLanguage: "ar" | "en";
+  items: QuoteRequestItem[];
+  fulfillmentType: "pickup" | "delivery";
+  preferredDate: string | null;
+  preferredTime: string | null;
+  deliveryArea: string | null;
+  deliveryBlock: string | null;
+  deliveryStreet: string | null;
+  deliveryBuildingNumber: string | null;
+  deliveryAddress: string | null;
+  deliveryMapLink: string | null;
+  status: QuoteRequestStatus;
+  createdAt: string;
+  files: QuoteRequestFile[];
+}
+
+const QUOTE_REQUEST_COLUMNS =
+  "id, request_seq, customer_name, customer_mobile, preferred_language, items, fulfillment_type, preferred_date, preferred_time, delivery_area, delivery_block, delivery_street, delivery_building_number, delivery_address, delivery_map_link, status, created_at";
+
+/** Newest first. Closed requests stay (a customer can come back); the page filters by status. */
+export async function listQuoteRequests(): Promise<QuoteRequestListItem[]> {
+  await requireAdmin();
+  if (isDemoMode()) return getDemoQuoteRequests();
+  const supabase = createServiceClient();
+
+  const { data: requests, error } = await supabase
+    .from("quote_requests")
+    .select(QUOTE_REQUEST_COLUMNS)
+    .order("created_at", { ascending: false })
+    .limit(300);
+  if (error) throw new Error(error.message);
+  if (!requests || requests.length === 0) return [];
+
+  const { data: files } = await supabase
+    .from("quote_request_files")
+    .select("id, quote_request_id, file_type, storage_path, file_name")
+    .in(
+      "quote_request_id",
+      requests.map((r) => r.id)
+    );
+
+  const [imageUrls, designUrls] = await Promise.all([
+    signUrls(
+      supabase,
+      "product-images",
+      (files ?? []).filter((f) => f.file_type === "product_image").map((f) => f.storage_path)
+    ),
+    signUrls(
+      supabase,
+      "design-files",
+      (files ?? []).filter((f) => f.file_type === "design_file").map((f) => f.storage_path)
+    ),
+  ]);
+
+  return requests.map((r) => ({
+    id: r.id,
+    requestNumber: formatQuoteNumber(r.request_seq),
+    customerName: r.customer_name,
+    customerMobile: r.customer_mobile,
+    preferredLanguage: r.preferred_language,
+    items: parseQuoteItems(r.items),
+    fulfillmentType: r.fulfillment_type,
+    preferredDate: r.preferred_date,
+    preferredTime: r.preferred_time,
+    deliveryArea: r.delivery_area,
+    deliveryBlock: r.delivery_block,
+    deliveryStreet: r.delivery_street,
+    deliveryBuildingNumber: r.delivery_building_number,
+    deliveryAddress: r.delivery_address,
+    deliveryMapLink: r.delivery_map_link,
+    status: r.status,
+    createdAt: r.created_at,
+    files: (files ?? [])
+      .filter((f) => f.quote_request_id === r.id)
+      .map((f) => ({
+        id: f.id,
+        name: f.file_name,
+        fileType: f.file_type,
+        url: (f.file_type === "product_image" ? imageUrls : designUrls).get(f.storage_path) ?? null,
+      })),
+  }));
+}
+
+/** How many requests are still waiting for a price — the badge on the nav. */
+export async function countNewQuoteRequests(): Promise<number> {
+  await requireAdmin();
+  if (isDemoMode()) return getDemoQuoteRequests().filter((r) => r.status === "new").length;
+  const supabase = createServiceClient();
+  const { count, error } = await supabase
+    .from("quote_requests")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "new");
+  if (error) return 0;
+  return count ?? 0;
+}
+
+/**
+ * Moves a request along: new → quoted → invoiced, or closed (no answer /
+ * declined), and back again. Purely the manager's own bookkeeping — it does
+ * not create an order or touch QuickBooks; the order reaches the board from
+ * the paid invoice.
+ */
+export async function setQuoteRequestStatus(requestId: string, status: QuoteRequestStatus): Promise<void> {
+  const session = await requireAdmin();
+  if (isDemoMode()) throw new Error(DEMO_WRITE_ERROR);
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase
+    .from("quote_requests")
+    .update({
+      status,
+      // "new" means nobody has handled it (again) — clear who did.
+      handled_by: status === "new" ? null : session.employeeId,
+      handled_at: status === "new" ? null : new Date().toISOString(),
+    })
+    .eq("id", requestId)
+    .select("id");
+  if (error) throw new Error(error.message);
+  if (!data || data.length === 0) throw new Error("Quote request not found");
+
+  await broadcast(CHANNELS.quoteRequests, "quote_request.updated", { requestId });
+  revalidatePath("/quote-requests");
+}

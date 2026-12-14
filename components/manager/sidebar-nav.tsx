@@ -9,6 +9,7 @@ import {
   Bell,
   CalendarDays,
   Contact,
+  FileText,
   Gauge,
   HeartPulse,
   LayoutGrid,
@@ -21,6 +22,7 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
+  { href: "/quote-requests", label: "Quote Requests", icon: FileText },
   { href: "/operations", label: "Operations", icon: Activity },
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/workload", label: "Workload", icon: Gauge },
@@ -37,9 +39,11 @@ const NAV_ITEMS = [
 interface SidebarNavProps {
   /** Fires after a real navigation link is clicked — lets the mobile drawer close itself. */
   onNavigate?: () => void;
+  /** Counts shown as a pill beside a nav item, keyed by its href. */
+  badges?: Record<string, number>;
 }
 
-export function SidebarNav({ onNavigate }: SidebarNavProps = {}) {
+export function SidebarNav({ onNavigate, badges }: SidebarNavProps = {}) {
   const pathname = usePathname();
 
   return (
@@ -78,6 +82,11 @@ export function SidebarNav({ onNavigate }: SidebarNavProps = {}) {
           >
             <Icon className="size-[18px] shrink-0" />
             {label}
+            {(badges?.[href] ?? 0) > 0 && (
+              <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-xs font-bold text-destructive-foreground tabular-nums">
+                {badges?.[href]}
+              </span>
+            )}
           </Link>
         );
       })}

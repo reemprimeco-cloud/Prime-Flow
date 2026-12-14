@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -12,6 +13,9 @@ import { PushToggle } from "@/components/shared/push-toggle";
 import { DemoModeBanner } from "@/components/shared/demo-mode-banner";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { countNewQuoteRequests } from "@/lib/actions/quote-requests";
+import { useRealtimeChannel } from "@/lib/realtime/use-realtime-channel";
+import { CHANNELS } from "@/lib/realtime/constants";
 import { EMPLOYEE_ROLE_LABELS } from "@/types/domain";
 import type { EmployeeRole } from "@/types/database.types";
 
@@ -19,6 +23,8 @@ interface ManagerShellProps {
   fullName: string;
   role: EmployeeRole;
   showDemoBanner: boolean;
+  /** Quote requests still waiting for a price, counted on the server for the first paint. */
+  initialNewQuoteRequests: number;
   children: React.ReactNode;
 }
 
@@ -34,8 +40,28 @@ interface ManagerShellProps {
  * the Dynamic Island and home indicator once the board is launched from
  * the iOS home screen — see app/layout.tsx and docs/ARCHITECTURE.md.
  */
-export function ManagerShell({ fullName, role, showDemoBanner, children }: ManagerShellProps) {
+export function ManagerShell({
+  fullName,
+  role,
+  showDemoBanner,
+  initialNewQuoteRequests,
+  children,
+}: ManagerShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const queryClient = useQueryClient();
+
+  // The badge on "Quote Requests" — live, so a request that arrives while the
+  // manager is on another page shows up without a reload.
+  const newQuoteRequestsQuery = useQuery({
+    queryKey: ["quote-requests-new-count"],
+    queryFn: () => countNewQuoteRequests(),
+    initialData: initialNewQuoteRequests,
+    staleTime: 30_000,
+  });
+  useRealtimeChannel(CHANNELS.quoteRequests, () => {
+    queryClient.invalidateQueries({ queryKey: ["quote-requests-new-count"] });
+  });
+  const newQuoteRequests = newQuoteRequestsQuery.data ?? initialNewQuoteRequests;
 
   const sidebarContent = (
     <>
@@ -51,7 +77,7 @@ export function ManagerShell({ fullName, role, showDemoBanner, children }: Manag
 
       <GlobalSearch />
 
-      <SidebarNav onNavigate={() => setMobileNavOpen(false)} />
+      <SidebarNav onNavigate={() => setMobileNavOpen(false)} badges={{ "/quote-requests": newQuoteRequests }} />
 
       <div className="mt-auto flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-secondary-foreground">
@@ -101,7 +127,7 @@ export function ManagerShell({ fullName, role, showDemoBanner, children }: Manag
         <main className="min-w-0 flex-1 p-4 pb-24 lg:p-8 lg:pb-8">{children}</main>
       </div>
 
-      <MobileTabBar onMore={() => setMobileNavOpen(true)} moreOpen={mobileNavOpen} />
+      <MobileTabBar onMore={() => setMobileNavOpen(true)} moreOpen={mobileNavOpen} moreAttention={newQuoteRequests > 0} />
     </div>
   );
 }

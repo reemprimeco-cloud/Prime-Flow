@@ -26,6 +26,7 @@ import type { PublicDesignApproval } from "@/lib/actions/design-approval";
 import { DEFAULT_ORDERS_PAGE_SIZE } from "@/lib/orders/constants";
 import type { EmployeeListItem } from "@/lib/actions/employees";
 import type { MaterialRequestListItem } from "@/lib/actions/material-requests";
+import type { QuoteRequestListItem } from "@/lib/actions/quote-requests";
 import type { NotificationLogItem } from "@/lib/actions/notifications";
 import type { ArchivedOrderItem } from "@/lib/actions/archive";
 import type { EmployeeJobItem } from "@/lib/actions/employee-jobs";
@@ -840,6 +841,80 @@ function byPriorityThenDelivery(a: EmployeeJobItem, b: EmployeeJobItem): number 
 // ---------------------------------------------------------------------------
 // Demo material requests
 // ---------------------------------------------------------------------------
+
+/**
+ * Demo quote requests — what the public /order-request form produces. One of
+ * each state the manager page has to show: brand new (multi-item, delivery,
+ * "something else" with notes), already quoted, already invoiced.
+ */
+export function getDemoQuoteRequests(): QuoteRequestListItem[] {
+  const now = new Date();
+  return [
+    {
+      id: "demo-qr-1",
+      requestNumber: "Q-103",
+      customerName: "نورة الصباح",
+      customerMobile: "+96599001122",
+      preferredLanguage: "ar",
+      items: [
+        { product: "business_card", size: "9×5.5 سم", quantity: 500, notes: "لامنيشن مات، وجهين" },
+        { product: "sticker_waterproof", size: "5×5 سم دائري", quantity: 200, notes: "" },
+      ],
+      fulfillmentType: "delivery",
+      preferredDate: format(addDays(now, 3), "yyyy-MM-dd"),
+      preferredTime: "16:00",
+      deliveryArea: "السالمية",
+      deliveryBlock: "5",
+      deliveryStreet: "شارع سالم المبارك",
+      deliveryBuildingNumber: "12",
+      deliveryAddress: "الدور الثاني، شقة 4",
+      deliveryMapLink: null,
+      status: "new",
+      createdAt: subMinutes(now, 12).toISOString(),
+      files: [],
+    },
+    {
+      id: "demo-qr-2",
+      requestNumber: "Q-102",
+      customerName: "Faisal Al-Mutairi",
+      customerMobile: "+96555443322",
+      preferredLanguage: "en",
+      items: [{ product: "other", size: "ما أعرف", quantity: 50, notes: "Embossed gift tags with gold foil, hang-string included" }],
+      fulfillmentType: "pickup",
+      preferredDate: null,
+      preferredTime: null,
+      deliveryArea: null,
+      deliveryBlock: null,
+      deliveryStreet: null,
+      deliveryBuildingNumber: null,
+      deliveryAddress: null,
+      deliveryMapLink: null,
+      status: "new",
+      createdAt: subHours(now, 3).toISOString(),
+      files: [],
+    },
+    {
+      id: "demo-qr-3",
+      requestNumber: "Q-101",
+      customerName: "مقهى الركن",
+      customerMobile: "+96566778899",
+      preferredLanguage: "ar",
+      items: [{ product: "paper_bag", size: "25×30×10 سم", quantity: 1000, notes: "طباعة شعار لونين" }],
+      fulfillmentType: "pickup",
+      preferredDate: null,
+      preferredTime: null,
+      deliveryArea: null,
+      deliveryBlock: null,
+      deliveryStreet: null,
+      deliveryBuildingNumber: null,
+      deliveryAddress: null,
+      deliveryMapLink: null,
+      status: "quoted",
+      createdAt: subHours(now, 26).toISOString(),
+      files: [],
+    },
+  ];
+}
 
 export function getDemoMaterialRequests(): MaterialRequestListItem[] {
   const now = new Date();
