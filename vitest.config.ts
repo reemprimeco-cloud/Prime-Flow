@@ -15,6 +15,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["**/*.test.ts"],
-    exclude: ["node_modules", ".next"],
+    // The pricing engine's golden-case file is a plain `assert` script (it
+    // also runs on its own: `pnpm test:pricing`), so vitest can't collect it
+    // as a suite — prime-pricing-engine.vitest.test.ts runs it instead.
+    exclude: ["node_modules", ".next", "lib/pricing/prime-pricing-engine.test.ts"],
   },
 });

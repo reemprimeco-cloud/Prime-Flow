@@ -18,7 +18,16 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { createServiceClient } from "@/lib/supabase/server";
-import { buildAuthorizeUrl, fetchInvoice, getValidAccessToken, verifyWebhookSignature } from "@/lib/quickbooks/client";
+import {
+  buildAuthorizeUrl,
+  createCustomer,
+  createEstimate,
+  fetchInvoice,
+  findCustomerByDisplayName,
+  getValidAccessToken,
+  qboDisplayName,
+  verifyWebhookSignature,
+} from "@/lib/quickbooks/client";
 
 const originalFetch = globalThis.fetch;
 
@@ -109,5 +118,85 @@ describe("fetchInvoice", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
 
     await expect(fetchInvoice(createServiceClient(), "missing")).resolves.toBeNull();
+  });
+});
+
+describe("estimates (writes)", () => {
+  const connected = () => {
+    tokenRow = {
+      realm_id: "123",
+      access_token: "good-token",
+      refresh_token: "r",
+      access_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      refresh_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    };
+  };
+
+  it("posts an Estimate with one sales line per item and never asks QuickBooks to email it", async () => {
+    connected();
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ Estimate: { Id: "55", DocNumber: "1042", TotalAmt: 3.762 } }), { status: 200 })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const estimate = await createEstimate(createServiceClient(), {
+      customerId: "c1",
+      itemId: "89",
+      privateNote: "Prime Flow Q-101",
+      lines: [{ description: "كروت", qty: 50, unitPrice: 0.07524, amount: 3.762 }],
+    });
+
+    expect(estimate).toEqual({ id: "55", docNumber: "1042", total: 3.762 });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/v3/company/123/estimate?minorversion=75");
+    expect(url).not.toContain("/send");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body as string);
+    expect(body).toEqual({
+      CustomerRef: { value: "c1" },
+      PrivateNote: "Prime Flow Q-101",
+      Line: [
+        {
+          DetailType: "SalesItemLineDetail",
+          Description: "كروت",
+          Amount: 3.762,
+          SalesItemLineDetail: { ItemRef: { value: "89" }, Qty: 50, UnitPrice: 0.07524 },
+        },
+      ],
+    });
+    expect(body).not.toHaveProperty("BillEmail");
+    expect(body).not.toHaveProperty("EmailStatus");
+  });
+
+  it("surfaces a QuickBooks fault as an error with its detail", async () => {
+    connected();
+    globalThis.fetch = vi.fn(
+      async () => new Response(JSON.stringify({ Fault: { Error: [{ Message: "Validation", Detail: "Customer is inactive" }] } }), { status: 400 })
+    ) as unknown as typeof fetch;
+    await expect(
+      createEstimate(createServiceClient(), { customerId: "c1", itemId: "89", privateNote: "", lines: [] })
+    ).rejects.toThrow("Customer is inactive");
+  });
+
+  it("escapes quotes when looking a customer up and sends the mobile when creating one", async () => {
+    connected();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ QueryResponse: {} }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Customer: { Id: "9", DisplayName: "O'Neil" } }), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    expect(await findCustomerByDisplayName(createServiceClient(), "O'Neil")).toBeNull();
+    const [queryUrl] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(decodeURIComponent(queryUrl)).toContain("DisplayName = 'O\\'Neil'");
+
+    await createCustomer(createServiceClient(), "O'Neil", "+96550001111");
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ DisplayName: "O'Neil", Mobile: { FreeFormNumber: "+96550001111" } });
+  });
+
+  it("keeps display names legal for QuickBooks", () => {
+    expect(qboDisplayName("  Sara: Ali  ")).toBe("Sara- Ali");
+    expect(qboDisplayName("x".repeat(150))).toHaveLength(100);
   });
 });

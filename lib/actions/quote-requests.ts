@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 import { requireAdmin } from "@/lib/auth/guards";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -9,6 +10,15 @@ import { isDemoMode } from "@/lib/demo/mode";
 import { getDemoQuoteRequests } from "@/lib/demo/data";
 import { signUrls } from "@/lib/actions/orders";
 import { formatQuoteNumber, parseQuoteItems, type QuoteRequestItem } from "@/lib/quote-requests/format";
+import {
+  createCustomer,
+  createEstimate,
+  estimateItemName,
+  findCustomerByDisplayName,
+  findItemByName,
+  isQuickBooksConfigured,
+  qboDisplayName,
+} from "@/lib/quickbooks/client";
 import type { OrderFileType, QuoteRequestStatus } from "@/types/database.types";
 
 const DEMO_WRITE_ERROR = "This is a read-only demo — writes are disabled.";
@@ -148,4 +158,85 @@ export async function setQuoteRequestStatus(requestId: string, status: QuoteRequ
 
   await broadcast(CHANNELS.quoteRequests, "quote_request.updated", { requestId });
   revalidatePath("/quote-requests");
+}
+
+// ---------------------------------------------------------------------------
+// QuickBooks estimate ("Price this" → QE)
+// ---------------------------------------------------------------------------
+
+const estimateLineSchema = z.object({
+  description: z.string().trim().min(1).max(500),
+  qty: z.number().int().positive().max(1_000_000),
+  unitPrice: z.number().nonnegative().max(100_000),
+  amount: z.number().nonnegative().max(10_000_000),
+});
+
+const createEstimateSchema = z.object({
+  requestId: z.string().uuid(),
+  lines: z.array(estimateLineSchema).min(1).max(50),
+});
+
+export type CreateQuoteEstimateResult =
+  | { ok: true; estimateId: string; docNumber: string | null; total: number; customerName: string; url: string }
+  | { ok: false; message: string };
+
+/**
+ * Creates a QuickBooks *Estimate* (never an invoice) for a quote request, from
+ * the priced lines the "Price this" sheet sends. The customer — name and
+ * mobile — comes from the saved request, not from the client. Nothing is
+ * emailed: this only creates the document. Returns `{ok:false}` instead of
+ * throwing, because a thrown server-action error is masked in production.
+ */
+export async function createQuoteEstimate(input: {
+  requestId: string;
+  lines: { description: string; qty: number; unitPrice: number; amount: number }[];
+}): Promise<CreateQuoteEstimateResult> {
+  await requireAdmin();
+  if (isDemoMode()) return { ok: false, message: DEMO_WRITE_ERROR };
+  const parsed = createEstimateSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Invalid estimate lines." };
+  if (!isQuickBooksConfigured()) return { ok: false, message: "QuickBooks isn't configured." };
+
+  const supabase = createServiceClient();
+  const { data: request, error } = await supabase
+    .from("quote_requests")
+    .select("request_seq, customer_name, customer_mobile")
+    .eq("id", parsed.data.requestId)
+    .maybeSingle();
+  if (error) return { ok: false, message: error.message };
+  if (!request) return { ok: false, message: "Quote request not found." };
+
+  try {
+    const displayName = qboDisplayName(request.customer_name);
+    if (!displayName) return { ok: false, message: "The customer has no name." };
+
+    const itemName = estimateItemName();
+    const item = await findItemByName(supabase, itemName);
+    if (!item) {
+      return { ok: false, message: `QuickBooks has no active item named “${itemName}”. Create it as a Service, then try again.` };
+    }
+
+    const customer =
+      (await findCustomerByDisplayName(supabase, displayName)) ??
+      (await createCustomer(supabase, displayName, request.customer_mobile));
+
+    const estimate = await createEstimate(supabase, {
+      customerId: customer.Id,
+      itemId: item.Id,
+      lines: parsed.data.lines,
+      privateNote: `Prime Flow ${formatQuoteNumber(request.request_seq)}`,
+    });
+
+    revalidatePath("/quote-requests");
+    return {
+      ok: true,
+      estimateId: estimate.id,
+      docNumber: estimate.docNumber,
+      total: estimate.total,
+      customerName: displayName,
+      url: `https://qbo.intuit.com/app/estimate?txnId=${encodeURIComponent(estimate.id)}`,
+    };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "QuickBooks request failed." };
+  }
 }
