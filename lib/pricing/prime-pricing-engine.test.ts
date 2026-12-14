@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { priceFlat, priceBooklet, priceFixed, assembleQuote, arabicMessage, tierMarkup } from "./prime-pricing-engine";
+import { priceFlat, priceBooklet, priceFixed, priceBox, tuckBoxFlat, bagFlat, assembleQuote, arabicMessage, tierMarkup } from "./prime-pricing-engine";
 
 const eq = (a: number, b: number, msg: string) => assert.equal(a.toFixed(3), b.toFixed(3), msg);
 
@@ -35,6 +35,27 @@ const eq = (a: number, b: number, msg: string) => assert.equal(a.toFixed(3), b.t
   const sumEx = b.options[0].sellExFee + r.options[0].sellExFee;
   eq(A.total, sumEx + 0.25, "fee once");
   assert.equal(A.lines[1].total, 50); // fee not put on the small line
+}
+
+// 4b) Box 10x10x10 — flat size and sheet are derived automatically (no manual sheet / pieces per sheet)
+{
+  assert.deepEqual(tuckBoxFlat(10, 10, 10), [41.5, 31]);
+  const it = priceBox({ label: "علبة", kind: "tuck", dims: [10, 10, 10], qty: 100, sides: 1, material: "matt350", lamSides: 1, markupPct: 120 });
+  assert.equal(it.internal.sheet, "K48");
+  assert.equal(it.internal.ups, 1);
+  eq(it.internal.cost, 26.2, "auto box cost");
+  eq(assembleQuote([it])[0].total, 57.89, "auto box total");
+  console.log("box notes →", it.internal.notes);
+}
+
+// 4c) Paper bag — flat size derived, picks a sheet automatically
+{
+  const [fw, fh] = bagFlat(10, 5, 14);
+  assert.deepEqual([fw, fh], [32, 20.5]);
+  const it = priceBox({ label: "كيس صغير", kind: "bag", dims: [10, 5, 14], qty: 50, sides: 1, material: "fb250", lamSides: 1 });
+  console.log("small bag →", it.internal, it.options);
+  // A big bag (flat 74×42) cannot be printed digitally: must throw a clear error, not a wrong price
+  assert.throws(() => priceBox({ label: "كيس كبير", kind: "bag", dims: [26, 10, 33], qty: 50, sides: 1, material: "fb250" }), /does not fit any digital sheet/);
 }
 
 // 5) Tiers

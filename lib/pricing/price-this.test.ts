@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { assembleQuote, priceFlat } from "@/lib/pricing/prime-pricing-engine";
+import { assembleQuote, bagFlat, priceBox, priceFlat } from "@/lib/pricing/prime-pricing-engine";
 import {
   DEFAULT_MATERIAL,
   buildCustomerMessage,
   buildEstimateLines,
   buildRow,
   defaultMode,
+  derivedFlatSize,
   detectHints,
   exactUnitPrice,
   parsePages,
@@ -176,22 +177,105 @@ describe("priceRow", () => {
     expect(priceRow(flat({ forceUps: "2.5" }))).toMatchObject({ ok: false });
   });
 
-  it("explains a size that fits no sheet, and lets the sheet be forced", () => {
+  it("explains a size that fits no digital sheet, and lets the sheet be forced", () => {
     const tooBig = flat({ size: "200x200", qty: "10" });
     const failed = priceRow(tooBig);
     expect(failed.ok).toBe(false);
-    if (!failed.ok) expect(failed.error).toContain("ما يناسب أي ورقة");
+    if (!failed.ok) {
+      expect(failed.error).toContain("ما يدخل في أفراخ الديجيتال");
+      expect(failed.error).toContain("أوفست");
+      expect(failed.error).toContain("200×200");
+    }
 
     const rescued = priceRow({ ...tooBig, forceSheet: "K48", forceUps: "1" });
     expect(rescued.ok).toBe(true);
     if (rescued.ok) expect(rescued.item.internal.sheet).toBe("K48");
   });
 
-  it("the golden box case: forced K48, 1 up, diecut, lamination, 120% → 57.890", () => {
-    const row = buildRow(item({ product: "box", size: "10x10x10", quantity: 100 }), "r1");
-    const result = priceRow({ ...row, lamSides: 1, cut: "diecut", forceSheet: "K48", forceUps: "1" }, 120);
+});
+
+describe("boxes and bags — priceBox from the finished size", () => {
+  const box = (over: Partial<PriceRow> = {}): PriceRow => ({
+    ...buildRow(item({ product: "box", size: "10x10x10", quantity: 100 }), "r1"),
+    ...over,
+  });
+  const bag = (over: Partial<PriceRow> = {}): PriceRow => ({
+    ...buildRow(item({ product: "paper_bag", size: "10x5x14", quantity: 50 }), "r1"),
+    ...over,
+  });
+
+  it("prefills the three finished-size fields and die-cuts by default", () => {
+    expect(box()).toMatchObject({ dims: ["10", "10", "10"], cut: "diecut", material: "matt350", flatOverride: "" });
+    expect(bag()).toMatchObject({ dims: ["10", "5", "14"], cut: "diecut", material: "fb250" });
+    expect(buildRow(item({ product: "box", size: "10x10" }), "r").dims).toEqual(["10", "10", ""]);
+    expect(withProduct(buildRow(item({}), "r"), "box").cut).toBe("diecut");
+    expect(withProduct(box(), "business_card").cut).toBe("none");
+  });
+
+  it("the golden box case, with no sheet or pieces given: K48, 1 up, 120% → 57.890", () => {
+    const result = priceRow({ ...box(), lamSides: 1 }, 120);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(assembleQuote([result.item])[0].total).toBeCloseTo(57.89, 3);
+    if (!result.ok) return;
+    expect(result.item.internal).toMatchObject({ sheet: "K48", ups: 1 });
+    expect(result.item.internal.cost).toBeCloseTo(26.2, 3);
+    expect(result.item.internal.notes[0]).toBe("flat size 41.5×31.0 cm");
+    expect(assembleQuote([result.item])[0].total).toBeCloseTo(57.89, 3);
+  });
+
+  it("is exactly priceBox", () => {
+    const result = priceRow({ ...box(), lamSides: 1 }, 120);
+    expect(result.ok && result.item).toEqual(
+      priceBox({ label: "علبة", kind: "tuck", dims: [10, 10, 10], qty: 100, sides: 1, material: "matt350", lamSides: 1, markupPct: 120 })
+    );
+  });
+
+  it("derives a bag's flat size from width × gusset × height", () => {
+    expect(derivedFlatSize(bag())).toEqual(bagFlat(10, 5, 14));
+    expect(derivedFlatSize(bag())).toEqual([32, 20.5]);
+    expect(derivedFlatSize(box())).toEqual([41.5, 31]);
+    expect(derivedFlatSize(buildRow(item({}), "r"))).toBeNull();
+    expect(priceRow({ ...bag(), lamSides: 1 })).toMatchObject({ ok: true });
+  });
+
+  it("the dieline override replaces the formula", () => {
+    const row = box({ flatOverride: "20x15" });
+    expect(derivedFlatSize(row)).toEqual([20, 15]);
+    const result = priceRow(row);
+    expect(result.ok && result.item.internal.notes[0]).toBe("flat size 20.0×15.0 cm");
+  });
+
+  it("asks for all three finished dimensions", () => {
+    const result = priceRow(box({ dims: ["10", "10", ""] }));
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("الطول، العرض، الارتفاع") });
+    expect(priceRow(bag({ dims: ["10", "", "14"] }))).toEqual({ ok: false, error: expect.stringContaining("العمق (الجانب)") });
+    expect(priceRow(box({ flatOverride: "؟؟" }))).toMatchObject({ ok: false });
+  });
+
+  it("a big bag can't go digital: clear warning that says offset, never a wrong price", () => {
+    const result = priceRow(bag({ dims: ["26", "10", "33"], qty: "50" }));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("ما يدخل في أفراخ الديجيتال، استخدموا أوفست");
+    expect(result.error).toContain("74×42");
+  });
+
+  it("lets the sheet and pieces be forced as the way out", () => {
+    const row = bag({ dims: ["26", "10", "33"], qty: "50", forceSheet: "K70", forceUps: "1" });
+    const result = priceRow(row);
+    expect(result.ok && result.item.internal).toMatchObject({ sheet: "K70", ups: 1 });
+  });
+
+  it("writes the finished size on the customer message", () => {
+    const rows = [{ ...box(), lamSides: 1 as const }];
+    const quote = priceQuote(rows, "");
+    const text = buildCustomerMessage(
+      { requestNumber: "Q-101", customerName: "ريم", fulfillmentType: "pickup" },
+      rows,
+      quote.options![0]
+    );
+    expect(text).toContain("• المقاس: 10×10×10 سم");
+    expect(text).toContain("قص دايكت");
+    expect(text).not.toMatch(/flat|مفرود/);
   });
 });
 

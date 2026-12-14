@@ -14,9 +14,12 @@ import {
   CONFIG,
   arabicMessage,
   assembleQuote,
+  bagFlat,
   priceBooklet,
+  priceBox,
   priceFixed,
   priceFlat,
+  tuckBoxFlat,
   type ItemResult,
   type MaterialKey,
   type QuoteOption,
@@ -180,8 +183,15 @@ export interface PriceRow {
   id: string;
   product: QuoteProductKey;
   mode: PricingMode;
-  /** The customer's size text, editable; "w × h" is read from it live. */
+  /** The customer's size text, editable; "w × h" is read from it live. Boxes and bags use `dims` instead. */
   size: string;
+  /**
+   * Boxes and bags: the FINISHED size in cm, three numbers. Box (tuck): length, width, height.
+   * Bag: width, gusset (depth), height. The engine derives the flat size from it.
+   */
+  dims: [string, string, string];
+  /** Boxes and bags, advanced: the real flat size of a dieline you already have ("w × h" cm) — overrides the formula. */
+  flatOverride: string;
   qty: string;
   sides: 1 | 2;
   /** "" = not chosen yet (stickers / other have no default). */
@@ -209,11 +219,13 @@ export function buildRow(item: QuoteRequestItem, id: string): PriceRow {
     product,
     mode,
     size: item.size,
+    dims: dimsFromSize(item.size),
+    flatOverride: "",
     qty: String(item.quantity),
     sides: hints.sides ?? 1,
     material: DEFAULT_MATERIAL[product] ?? "",
     lamSides: hints.lamSides ?? 0,
-    cut: "none",
+    cut: isBoxOrBag(product) ? "diecut" : "none",
     cutCharge: "",
     forceSheet: "",
     forceUps: "",
@@ -226,14 +238,61 @@ export function buildRow(item: QuoteRequestItem, id: string): PriceRow {
 
 /** Changing the product re-applies its default mode and material (the user can still change them). */
 export function withProduct(row: PriceRow, product: QuoteProductKey): PriceRow {
-  return { ...row, product, mode: defaultMode(product), material: DEFAULT_MATERIAL[product] ?? "" };
+  return {
+    ...row,
+    product,
+    mode: defaultMode(product),
+    material: DEFAULT_MATERIAL[product] ?? "",
+    cut: isBoxOrBag(product) ? "diecut" : row.cut === "diecut" ? "none" : row.cut,
+  };
 }
 
 // ───────────────────────────── Running the engine ─────────────────────────────
 
-export const MARKUP_HELP = "اتركه فاضي لتستخدم الشرائح";
+export const MARKUP_HELP = "فاضي = يحسب من الجدول حسب الكلفة";
 
-const FIT_ERROR = "المقاس ما يناسب أي ورقة — اختاروا ورقة وعدد القطع في الورقة يدويًا";
+/** Boxes and bags are priced with `priceBox`: the customer gives the FINISHED size and the engine derives the flat size. */
+export function isBoxOrBag(product: QuoteProductKey): boolean {
+  return product === "box" || product === "paper_bag";
+}
+
+/** "10x10x10" → ["10", "10", "10"]; a size with fewer than three numbers leaves the rest empty for the user to fill. */
+export function dimsFromSize(size: string): [string, string, string] {
+  const parsed = parseSize(size);
+  if (!parsed) return ["", "", ""];
+  return [String(parsed.wCm), String(parsed.hCm), parsed.depthCm !== undefined ? String(parsed.depthCm) : ""];
+}
+
+/** Labels of the three finished-size fields (cm), in the order they are entered. */
+export const DIM_LABELS: Record<"box" | "paper_bag", [string, string, string]> = {
+  box: ["الطول", "العرض", "الارتفاع"],
+  paper_bag: ["العرض", "العمق (الجانب)", "الارتفاع"],
+};
+
+function parseDims(dims: [string, string, string]): [number, number, number] | null {
+  const numbers = dims.map((d) => Number(normalizeDigits(d).replace(/,/g, ".")));
+  return numbers.every((n) => Number.isFinite(n) && n > 0) ? (numbers as [number, number, number]) : null;
+}
+
+const cm = (n: number) => String(Math.round(n * 100) / 100);
+
+/** The flat (unfolded) size the engine works from for a box or bag row — from the dieline override, else the formula. */
+export function derivedFlatSize(row: PriceRow): [number, number] | null {
+  if (!isBoxOrBag(row.product)) return null;
+  const override = row.flatOverride.trim() === "" ? null : parseSize(row.flatOverride);
+  if (override) return [override.wCm, override.hCm];
+  const dims = parseDims(row.dims);
+  if (!dims) return null;
+  return row.product === "box" ? tuckBoxFlat(...dims) : bagFlat(...dims);
+}
+
+export const flatSizeText = (flat: [number, number]) => `${cm(flat[0])}×${cm(flat[1])}`;
+
+/** The engine's "does not fit any digital sheet" → a clear message that says what to do next. */
+function fitError(engineMessage: string): string {
+  const size = engineMessage.match(/Size ([\d.]+×[\d.]+) cm/)?.[1];
+  return `هذا الحجم${size ? ` (${size} سم)` : ""} ما يدخل في أفراخ الديجيتال، استخدموا أوفست. أو اكتبوا المقاس المفرود، أو اختاروا الفرخ والقطع يدويًا من "متقدم".`;
+}
 
 function positiveInt(text: string): number | null {
   const n = Number(text);
@@ -282,32 +341,60 @@ export function priceRow(row: PriceRow, markupPct?: number): RowResult {
     }
 
     // flat
+    const forceUps = row.forceUps.trim() === "" ? undefined : positiveInt(row.forceUps);
+    if (forceUps === null) return { ok: false, error: "عدد القطع في الفرخ لازم يكون رقم صحيح" };
+    if (!row.material) return { ok: false, error: "اختاروا الخامة" };
+    const shared = {
+      label,
+      qty,
+      sides: row.sides,
+      material: row.material,
+      lamSides: row.lamSides,
+      ...(row.forceSheet ? { forceSheet: row.forceSheet } : {}),
+      ...(forceUps !== undefined ? { forceUps } : {}),
+      ...(markupPct !== undefined ? { markupPct } : {}),
+    };
+
+    if (isBoxOrBag(row.product)) {
+      // Finished size in, flat size + sheet + pieces per sheet derived by the engine (always die-cut).
+      const dims = parseDims(row.dims);
+      const labels = DIM_LABELS[row.product === "box" ? "box" : "paper_bag"];
+      if (!dims) return { ok: false, error: `اكتبوا الأبعاد الثلاثة بالسم: ${labels.join("، ")}` };
+      let flatOverride: [number, number] | undefined;
+      if (row.flatOverride.trim() !== "") {
+        const parsed = parseSize(row.flatOverride);
+        if (!parsed) return { ok: false, error: "ما قدرت أقرأ المقاس المفرود — اكتبوه مثل 42×31" };
+        flatOverride = [parsed.wCm, parsed.hCm];
+      }
+      return {
+        ok: true,
+        item: priceBox({
+          ...shared,
+          kind: row.product === "box" ? "tuck" : "bag",
+          dims,
+          ...(flatOverride ? { flatOverride } : {}),
+        }),
+      };
+    }
+
     const size = parseSize(row.size);
     if (!size) return { ok: false, error: "ما قدرت أقرأ المقاس — اكتبوه مثل 10×10" };
-    if (!row.material) return { ok: false, error: "اختاروا الخامة" };
-    const forceUps = row.forceUps.trim() === "" ? undefined : positiveInt(row.forceUps);
-    if (forceUps === null) return { ok: false, error: "عدد القطع في الورقة لازم يكون رقم صحيح" };
     return {
       ok: true,
       item: priceFlat({
-        label,
+        ...shared,
         wCm: size.wCm,
         hCm: size.hCm,
-        qty,
-        sides: row.sides,
-        material: row.material,
-        lamSides: row.lamSides,
         cut: row.cut,
         ...(row.cut === "manual" && optionalNumber(row.cutCharge) !== undefined
           ? { cutCharge: optionalNumber(row.cutCharge) }
           : {}),
-        ...(row.forceSheet ? { forceSheet: row.forceSheet } : {}),
-        ...(forceUps !== undefined ? { forceUps } : {}),
-        ...(markupPct !== undefined ? { markupPct } : {}),
       }),
     };
   } catch (error) {
-    if (error instanceof Error && /does not fit any sheet/i.test(error.message)) return { ok: false, error: FIT_ERROR };
+    if (error instanceof Error && /does not fit any (digital )?sheet/i.test(error.message)) {
+      return { ok: false, error: fitError(error.message) };
+    }
     return { ok: false, error: error instanceof Error ? error.message : "تعذّر حساب السعر" };
   }
 }
@@ -343,6 +430,10 @@ export function finishingParts(row: PriceRow): string[] {
 
 function sizeLine(row: PriceRow): string {
   if (row.mode === "booklet") return `${row.bookletSize}`;
+  if (row.mode === "flat" && isBoxOrBag(row.product)) {
+    const dims = parseDims(row.dims);
+    return dims ? `${dims.map(cm).join("×")} سم` : "";
+  }
   const text = row.size.trim();
   if (!text) return "";
   return /سم|cm|مم|mm/i.test(text) || !/\d/.test(text) ? text : `${text} سم`;

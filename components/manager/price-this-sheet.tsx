@@ -5,13 +5,17 @@ import { toast } from "sonner";
 import { ChevronDown, Copy, ExternalLink, FileText, Loader2, MessageCircle, TriangleAlert, X } from "lucide-react";
 
 import { createQuoteEstimate, type QuoteRequestListItem } from "@/lib/actions/quote-requests";
-import type { QuoteOption } from "@/lib/pricing/prime-pricing-engine";
+import type { ItemResult, QuoteOption } from "@/lib/pricing/prime-pricing-engine";
 import {
   MARKUP_HELP,
   MATERIAL_KEYS,
   MATERIAL_LABELS,
   PRICING_PRODUCT_LABELS,
   SHEET_NAMES,
+  DIM_LABELS,
+  derivedFlatSize,
+  flatSizeText,
+  isBoxOrBag,
   buildCustomerMessage,
   buildEstimateLines,
   buildRow,
@@ -89,17 +93,25 @@ function RowEditor({
   index,
   total,
   error,
+  item,
   onChange,
 }: {
   row: PriceRow;
   index: number;
   total: number;
   error: string | null;
+  /** The engine's result for this row, when it priced — for the pieces-per-sheet hint. */
+  item: ItemResult | null;
   onChange: (row: PriceRow) => void;
 }) {
   const set = <K extends keyof PriceRow>(key: K, value: PriceRow[K]) => onChange({ ...row, [key]: value });
-  const [manualOpen, setManualOpen] = useState(row.product === "box");
-  const manualShown = manualOpen || error?.includes("ما يناسب") === true || row.forceSheet !== "" || row.forceUps !== "";
+  const boxOrBag = row.mode === "flat" && isBoxOrBag(row.product);
+  const dimLabels = DIM_LABELS[row.product === "box" ? "box" : "paper_bag"];
+  // "متقدم" is collapsed unless something in it is set, or the engine couldn't fit the size and the way out lives there.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedShown =
+    advancedOpen || error?.includes("أفراخ الديجيتال") === true || row.forceSheet !== "" || row.forceUps !== "" || row.flatOverride !== "";
+  const flat = derivedFlatSize(row);
 
   return (
     <li className="flex flex-col gap-3 rounded-2xl border border-border bg-muted/20 p-4">
@@ -130,15 +142,47 @@ function RowEditor({
       )}
 
       {row.mode !== "booklet" && (
-        <Segmented
-          label="طريقة التسعير"
-          value={row.mode}
-          onChange={(mode) => set("mode", mode)}
-          options={[
-            { value: "flat", label: "حسب الورق" },
-            { value: "fixed", label: "سعر ثابت" },
-          ]}
-        />
+        <div className="flex flex-col gap-1.5">
+          <Segmented
+            label="طريقة التسعير"
+            value={row.mode}
+            onChange={(mode) => set("mode", mode)}
+            options={[
+              { value: "flat", label: "حسب الورق" },
+              { value: "fixed", label: "سعر ثابت" },
+            ]}
+          />
+          <p className={cn("text-xs", row.mode === "flat" ? "font-semibold text-foreground" : "text-muted-foreground")}>
+            حسب الورق: يحسب السعر من الخامة والطباعة والقص، ويدخل الربح عليه.
+          </p>
+          <p className={cn("text-xs", row.mode === "fixed" ? "font-semibold text-foreground" : "text-muted-foreground")}>
+            سعر ثابت: تكتبون سعر الحبة بنفسكم، بدون حساب ولا ربح.
+          </p>
+        </div>
+      )}
+
+      {boxOrBag && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs font-semibold text-muted-foreground">
+            المقاس النهائي ({row.product === "box" ? "علبة" : "كيس"}) بالسم
+          </p>
+          <div className="grid grid-cols-3 gap-3">
+            {([0, 1, 2] as const).map((i) => (
+              <Field key={i} label={dimLabels[i]}>
+                <Input
+                  dir="ltr"
+                  inputMode="decimal"
+                  value={row.dims[i]}
+                  onChange={(e) => {
+                    const dims: PriceRow["dims"] = [...row.dims];
+                    dims[i] = e.target.value;
+                    set("dims", dims);
+                  }}
+                />
+              </Field>
+            ))}
+          </div>
+        </div>
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -149,7 +193,7 @@ function RowEditor({
               <option value="A4">A4</option>
             </select>
           </Field>
-        ) : (
+        ) : boxOrBag ? null : (
           <Field label="المقاس (سم)">
             <Input dir="ltr" inputMode="text" value={row.size} onChange={(e) => set("size", e.target.value)} placeholder="10x10" />
           </Field>
@@ -211,7 +255,7 @@ function RowEditor({
           </Field>
         )}
 
-        {row.mode === "flat" && (
+        {row.mode === "flat" && !boxOrBag && (
           <Field label="القص">
             <select className={selectClass} value={row.cut} onChange={(e) => set("cut", e.target.value as CutMode)}>
               {(Object.keys(CUT_LABELS) as CutMode[]).map((key) => (
@@ -223,7 +267,7 @@ function RowEditor({
           </Field>
         )}
 
-        {row.mode === "flat" && row.cut === "manual" && (
+        {row.mode === "flat" && !boxOrBag && row.cut === "manual" && (
           <Field label="سعر القص (اختياري)">
             <Input dir="ltr" inputMode="decimal" value={row.cutCharge} onChange={(e) => set("cutCharge", e.target.value)} placeholder="تلقائي" />
           </Field>
@@ -234,18 +278,29 @@ function RowEditor({
         <div className="flex flex-col gap-3">
           <button
             type="button"
-            onClick={() => setManualOpen((open) => !open)}
-            aria-expanded={manualShown}
+            onClick={() => setAdvancedOpen((open) => !open)}
+            aria-expanded={advancedShown}
             className="inline-flex min-h-10 items-center gap-1.5 self-start rounded-lg text-xs font-semibold text-secondary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ChevronDown className={cn("size-4 transition-transform", manualShown && "rotate-180")} aria-hidden />
-            ورقة وعدد القطع يدويًا
+            <ChevronDown className={cn("size-4 transition-transform", advancedShown && "rotate-180")} aria-hidden />
+            متقدم
           </button>
-          {manualShown && (
+          {advancedShown && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <Field label="الورقة">
+              {boxOrBag && (
+                <Field label="المقاس المفرود (إذا عندك دايلاين جاهز)" className="col-span-2 sm:col-span-3">
+                  <Input
+                    dir="ltr"
+                    inputMode="text"
+                    value={row.flatOverride}
+                    onChange={(e) => set("flatOverride", e.target.value)}
+                    placeholder="مثال: 42x31"
+                  />
+                </Field>
+              )}
+              <Field label="الفرخ">
                 <select className={selectClass} value={row.forceSheet} onChange={(e) => set("forceSheet", e.target.value as PriceRow["forceSheet"])}>
-                  <option value="">تلقائي</option>
+                  <option value="">تلقائي (الأرخص)</option>
                   {SHEET_NAMES.map((name) => (
                     <option key={name} value={name}>
                       {name}
@@ -253,12 +308,26 @@ function RowEditor({
                   ))}
                 </select>
               </Field>
-              <Field label="عدد القطع في الورقة">
+              <Field label="عدد القطع في الفرخ">
                 <Input dir="ltr" inputMode="numeric" value={row.forceUps} onChange={(e) => set("forceUps", e.target.value)} placeholder="تلقائي" />
               </Field>
             </div>
           )}
         </div>
+      )}
+
+      {boxOrBag && flat && item && item.internal.sheet && item.internal.ups !== undefined && (
+        <p className="rounded-xl bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+          المقاس المفرود <span dir="ltr" className="font-bold tabular-nums text-foreground">{flatSizeText(flat)}</span> سم — يدخل{" "}
+          <span dir="ltr" className="font-bold tabular-nums text-foreground">{item.internal.ups}</span> قطعة في الفرخ{" "}
+          <span dir="ltr" className="font-bold text-foreground">{item.internal.sheet}</span>
+          {row.forceUps.trim() !== "" ? " (يدوي)" : row.forceSheet === "" ? " (الأرخص)" : ""}
+          {item.internal.sheets !== undefined && (
+            <>
+              {" "}— <span dir="ltr" className="font-bold tabular-nums text-foreground">{item.internal.sheets}</span> فرخ
+            </>
+          )}
+        </p>
       )}
 
       {error && (
@@ -416,15 +485,19 @@ export function PriceThisSheet({
                     index={index}
                     total={rows.length}
                     error={result && !result.ok ? result.error : null}
+                    item={result && result.ok ? result.item : null}
                     onChange={(next) => updateRow(index, next)}
                   />
                 );
               })}
             </ul>
 
-            <Field label="نسبة الربح % (اختياري، لكل العرض)">
-              <Input dir="ltr" inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value)} placeholder={MARKUP_HELP} />
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field label="نسبة الربح % (اختياري، لكل العرض)">
+                <Input dir="ltr" inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value)} placeholder="تلقائي" />
+              </Field>
+              <p className="text-xs text-muted-foreground">{MARKUP_HELP}</p>
+            </div>
 
             {options ? (
               <>
@@ -453,13 +526,13 @@ export function PriceThisSheet({
                             <dd dir="ltr" className="text-start font-medium tabular-nums text-foreground">{kwd(item.internal.cost)}</dd>
                             {item.internal.sheet && (
                               <>
-                                <dt>الورقة</dt>
+                                <dt>الفرخ</dt>
                                 <dd dir="ltr" className="text-start font-medium text-foreground">{item.internal.sheet}</dd>
                               </>
                             )}
                             {item.internal.ups !== undefined && (
                               <>
-                                <dt>القطع في الورقة</dt>
+                                <dt>القطع في الفرخ</dt>
                                 <dd dir="ltr" className="text-start font-medium tabular-nums text-foreground">{item.internal.ups}</dd>
                               </>
                             )}

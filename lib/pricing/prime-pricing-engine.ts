@@ -23,6 +23,9 @@ export const CONFIG = {
   lamPerSide: 0.035,
   diecut: 0.1,
   trim: 0.02,
+  // Flat (unfolded) size assumptions, cm. Approximate standard dielines; edit if your real dieline differs.
+  box: { glue: 1.5, tuck: 1.0 },
+  bag: { glue: 2, topFold: 4 },
   manualCutPerSheet: 0.05,
   manualCutMin: 5,
   bookletReserve: 0.2,
@@ -140,7 +143,10 @@ export function priceFlat(i: FlatInput): ItemResult {
     })
     .filter(Boolean) as { s: SheetName; ups: number; sheets: number; cost: number }[];
 
-  if (!evals.length) throw new Error("Item does not fit any sheet");
+  if (!evals.length)
+    throw new Error(
+      `Size ${i.wCm}×${i.hCm} cm does not fit any digital sheet (largest printable is ${CONFIG.sheets.K70.w}×${CONFIG.sheets.K70.h} cm). Use offset or enter the sheet manually.`
+    );
   const notK70 = evals.filter((e) => e.s !== "K70");
   const pool = notK70.length ? notK70 : evals;
   const best = pool.reduce((m, e) => (e.cost < m.cost ? e : m));
@@ -158,6 +164,42 @@ export function priceFlat(i: FlatInput): ItemResult {
     internal: { cost, sheet: best.s, ups: best.ups, sheets: best.sheets, notes },
     options: makeOptions(cost, cutCharge, i.markupPct, i.markupB),
   };
+}
+
+// ───────────────────────── Boxes & bags: customer gives finished size, we derive the flat size ─────────────────────────
+
+/**
+ * Straight tuck-end box (علبة غطاء مدسوس), finished L × W × H (cm):
+ *   flat width  = 2(L+W) + glue flap
+ *   flat height = H + 2W + tuck
+ */
+export function tuckBoxFlat(L: number, W: number, H: number): [number, number] {
+  return [2 * (L + W) + CONFIG.box.glue, H + 2 * W + CONFIG.box.tuck];
+}
+
+/**
+ * Paper bag with side gussets, finished width × gusset (depth) × height (cm):
+ *   flat width  = 2(width + gusset) + glue
+ *   flat height = height + gusset/2 + top fold
+ */
+export function bagFlat(width: number, gusset: number, height: number): [number, number] {
+  return [2 * (width + gusset) + CONFIG.bag.glue, height + gusset / 2 + CONFIG.bag.topFold];
+}
+
+export interface BoxInput extends Omit<FlatInput, "wCm" | "hCm" | "cut"> {
+  kind: "tuck" | "bag";
+  /** Finished size in cm. tuck: L,W,H. bag: width, gusset, height. */
+  dims: [number, number, number];
+  /** Optional: if you know the real flat size of your dieline, enter it and it overrides the formula. */
+  flatOverride?: [number, number];
+}
+
+/** Boxes and bags are always die-cut. Sheet and pieces per sheet are chosen automatically. */
+export function priceBox(i: BoxInput): ItemResult {
+  const [fw, fh] = i.flatOverride ?? (i.kind === "tuck" ? tuckBoxFlat(...i.dims) : bagFlat(...i.dims));
+  const res = priceFlat({ ...i, wCm: fw, hCm: fh, cut: "diecut" });
+  res.internal.notes.unshift(`flat size ${fw.toFixed(1)}×${fh.toFixed(1)} cm`);
+  return res;
 }
 
 // ───────────────────────── Booklets (saddle stitch) ─────────────────────────
