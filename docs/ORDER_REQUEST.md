@@ -117,9 +117,12 @@ ever sent automatically:
   **Estimate** (never an invoice, never emailed — no `BillEmail`, no `/send`)
   with one line per item at the real qty and a 5–6 decimal unit price; marks the
   request Quoted. The customer is matched in QuickBooks by display name, or
-  created with their mobile. Lines are booked on the QuickBooks service item
-  **`Paper print`** (override with `QUICKBOOKS_ESTIMATE_ITEM_NAME`) — it must
-  exist and be active. The `PrivateNote` is `Prime Flow Q-101`.
+  created with their mobile. Each line is booked on its product's own
+  QuickBooks item (`lib/quote-requests/estimate-items.ts`: Cards, Brochure,
+  Paper Sticker, Vinyl Stickers WaterProof, UV DTF Sticker, Booklet, Note Book, Paper Bag,
+  Box, Desk Calendar, Roll up Banner), so sales still report per product; an
+  item missing in QuickBooks falls back to **`Paper print`** (override with
+  `QUICKBOOKS_ESTIMATE_ITEM_NAME`) — that one must exist. The `PrivateNote` is `Prime Flow Q-101`.
 
 Estimates created through the API don't carry the Terms & Conditions memo
 (bank/IBAN) that the QuickBooks template adds in the UI — add it in QuickBooks

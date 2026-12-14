@@ -4,13 +4,15 @@ const qb = vi.hoisted(() => ({
   isQuickBooksConfigured: vi.fn(() => true),
   estimateItemName: vi.fn(() => "Paper print"),
   qboDisplayName: vi.fn((name: string) => name.trim()),
-  findItemByName: vi.fn<(s: unknown, name: string) => Promise<{ Id: string } | null>>(async () => ({ Id: "89" })),
+  findItemByName: vi.fn<(s: unknown, name: string) => Promise<{ Id: string } | null>>(),
   findCustomerByDisplayName: vi.fn<(s: unknown, name: string) => Promise<{ Id: string } | null>>(async () => ({ Id: "c1" })),
   createCustomer: vi.fn<(s: unknown, name: string, mobile: string | null) => Promise<{ Id: string }>>(async () => ({ Id: "c-new" })),
   createEstimate: vi.fn<(s: unknown, input: Record<string, unknown>) => Promise<{ id: string; docNumber: string | null; total: number }>>(
     async () => ({ id: "e1", docNumber: "1042", total: 12.5 })
   ),
 }));
+const itemsInQuickBooks: Record<string, { Id: string }> = { "Paper print": { Id: "89" }, Cards: { Id: "1" }, Booklet: { Id: "7" } };
+
 const { mockRequireAdmin, mockIsDemoMode } = vi.hoisted(() => ({
   mockRequireAdmin: vi.fn(),
   mockIsDemoMode: vi.fn(() => false),
@@ -34,13 +36,14 @@ vi.mock("@/lib/supabase/server", () => ({
 import { createQuoteEstimate } from "@/lib/actions/quote-requests";
 
 const REQUEST_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
-const lines = [{ description: "كروت، 10x10 سم", qty: 50, unitPrice: 0.07524, amount: 3.762 }];
+const lines = [{ product: "business_card", description: "كروت، 10x10 سم", qty: 50, unitPrice: 0.07524, amount: 3.762 }];
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireAdmin.mockResolvedValue({ employeeId: "admin-1", role: "admin" });
   mockIsDemoMode.mockReturnValue(false);
   qb.isQuickBooksConfigured.mockReturnValue(true);
+  qb.findItemByName.mockImplementation(async (_s, name) => itemsInQuickBooks[name] ?? null);
   requestRow = { data: { request_seq: 101, customer_name: "Sara Ali", customer_mobile: "+96550001111" }, error: null };
 });
 
@@ -60,10 +63,18 @@ describe("createQuoteEstimate", () => {
     expect(qb.createEstimate).toHaveBeenCalledTimes(1);
     expect(qb.createEstimate.mock.calls[0][1]).toEqual({
       customerId: "c1",
-      itemId: "89",
-      lines,
+      lines: [{ description: "كروت، 10x10 سم", qty: 50, unitPrice: 0.07524, amount: 3.762, itemId: "1" }],
       privateNote: "Prime Flow Q-101",
     });
+  });
+
+  it("books each line on its own product's item, and falls back to the generic one", async () => {
+    await createQuoteEstimate({
+      requestId: REQUEST_ID,
+      lines: [lines[0], { ...lines[0], product: "booklet" }, { ...lines[0], product: "calendar" }],
+    });
+    const booked = (qb.createEstimate.mock.calls[0][1].lines as { itemId: string }[]).map((l) => l.itemId);
+    expect(booked).toEqual(["1", "7", "89"]); // Cards, Booklet, Desk Calendar missing → Paper print
   });
 
   it("creates the customer (with their mobile) when QuickBooks doesn't know them", async () => {
@@ -74,9 +85,9 @@ describe("createQuoteEstimate", () => {
   });
 
   it("explains a missing item instead of creating anything", async () => {
-    qb.findItemByName.mockResolvedValueOnce(null);
+    qb.findItemByName.mockResolvedValue(null);
     const result = await createQuoteEstimate({ requestId: REQUEST_ID, lines });
-    expect(result).toEqual({ ok: false, message: expect.stringContaining("Paper print") });
+    expect(result).toEqual({ ok: false, message: expect.stringContaining("Cards") });
     expect(qb.createEstimate).not.toHaveBeenCalled();
   });
 

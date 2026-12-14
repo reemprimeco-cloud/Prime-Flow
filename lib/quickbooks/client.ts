@@ -315,7 +315,7 @@ export async function fetchCustomer(supabase: ServiceClient, customerId: string)
 // Writes — estimates ("Price this")
 // ---------------------------------------------------------------------------
 
-/** The service item every estimate line is booked against; override with QUICKBOOKS_ESTIMATE_ITEM_NAME. */
+/** The generic item a line falls back to when its product's own item isn't in QuickBooks; override with QUICKBOOKS_ESTIMATE_ITEM_NAME. */
 export function estimateItemName(): string {
   return process.env.QUICKBOOKS_ESTIMATE_ITEM_NAME?.trim() || "Paper print";
 }
@@ -356,6 +356,8 @@ export async function findItemByName(supabase: ServiceClient, name: string): Pro
 }
 
 export interface EstimateLineInput {
+  /** The QuickBooks item this line is booked against. */
+  itemId: string;
   description: string;
   qty: number;
   unitPrice: number;
@@ -375,7 +377,7 @@ export interface CreatedEstimate {
  */
 export async function createEstimate(
   supabase: ServiceClient,
-  input: { customerId: string; itemId: string; lines: EstimateLineInput[]; privateNote: string }
+  input: { customerId: string; lines: EstimateLineInput[]; privateNote: string }
 ): Promise<CreatedEstimate> {
   const body = await apiPost<{ Estimate: { Id: string; DocNumber?: string; TotalAmt?: number } }>(supabase, "/estimate", {
     CustomerRef: { value: input.customerId },
@@ -385,7 +387,7 @@ export async function createEstimate(
       Description: line.description,
       Amount: line.amount,
       SalesItemLineDetail: {
-        ItemRef: { value: input.itemId },
+        ItemRef: { value: line.itemId },
         Qty: line.qty,
         UnitPrice: line.unitPrice,
       },

@@ -390,6 +390,8 @@ export function whatsappLinkWithText(mobile: string, text: string): string {
 // ───────────────────────────── QuickBooks estimate ─────────────────────────────
 
 export interface EstimateLineDraft {
+  /** Picks the QuickBooks item the line is booked against. */
+  product: QuoteProductKey;
   description: string;
   qty: number;
   /** 6+ decimals, so qty × unit comes to the line total. */
@@ -408,6 +410,7 @@ export function buildEstimateLines(rows: PriceRow[], option: QuoteOption): Estim
       ...finishingParts(row),
     ].filter(Boolean);
     return {
+      product: row.product,
       description: bits.join("، "),
       qty: line.qty,
       unitPrice: exactUnitPrice(line.total, line.qty),

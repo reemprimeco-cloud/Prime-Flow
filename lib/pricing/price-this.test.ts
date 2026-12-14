@@ -271,6 +271,7 @@ describe("estimate lines", () => {
       expect(line.description).not.toMatch(/0\.250|fee/i);
     }
     expect(lines[0].description).toContain("كروت");
+    expect(lines.map((l) => l.product)).toEqual(["business_card", "rollup_banner"]);
   });
 });
 

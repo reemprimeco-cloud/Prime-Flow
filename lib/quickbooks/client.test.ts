@@ -141,9 +141,8 @@ describe("estimates (writes)", () => {
 
     const estimate = await createEstimate(createServiceClient(), {
       customerId: "c1",
-      itemId: "89",
       privateNote: "Prime Flow Q-101",
-      lines: [{ description: "كروت", qty: 50, unitPrice: 0.07524, amount: 3.762 }],
+      lines: [{ itemId: "89", description: "كروت", qty: 50, unitPrice: 0.07524, amount: 3.762 }],
     });
 
     expect(estimate).toEqual({ id: "55", docNumber: "1042", total: 3.762 });
@@ -174,7 +173,7 @@ describe("estimates (writes)", () => {
       async () => new Response(JSON.stringify({ Fault: { Error: [{ Message: "Validation", Detail: "Customer is inactive" }] } }), { status: 400 })
     ) as unknown as typeof fetch;
     await expect(
-      createEstimate(createServiceClient(), { customerId: "c1", itemId: "89", privateNote: "", lines: [] })
+      createEstimate(createServiceClient(), { customerId: "c1", privateNote: "", lines: [] })
     ).rejects.toThrow("Customer is inactive");
   });
 
