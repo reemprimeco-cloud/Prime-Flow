@@ -101,9 +101,20 @@ editable row per item, prefilled from the request:
 - size is parsed from `10x10`, `10×10`, `10*10`, `10x10x10`, Arabic digits,
   mm; `A4`/`A5` when there are no numbers. Notes only *hint*: `مطفي` /
   `لامنيشن` → lamination 1 side, `وجهين` → 2 sides.
-- **Markup %** (optional, whole quote) overrides the tiers.
-- **"ورقة وعدد القطع يدويًا"** forces a sheet and pieces-per-sheet (boxes); it
-  opens by itself when a size fits no sheet.
+- **Boxes and bags** use `priceBox`: the customer's size is the *finished*
+  size, entered as three labelled fields (box: length × width × height; bag:
+  width × gusset × height). The engine derives the flat size, picks the sheet
+  and pieces per sheet itself, and always die-cuts; the row shows the derived
+  flat size, sheet and pieces per sheet (also in the internal section).
+  "متقدم" (collapsed) holds an optional ready dieline size
+  (`flatOverride`). A size that fits no digital sheet gets a clear warning
+  that says to use offset, with the way out (flat size / sheet / pieces) in
+  "متقدم".
+- **Markup %** (optional, whole quote) overrides the tiers — empty = the
+  table, by cost.
+- **"متقدم"** (collapsed, every product) forces a sheet and pieces-per-sheet;
+  the sheet / pieces fields are not on the main view. It opens by itself when
+  a size fits no digital sheet.
 
 All numbers come from `lib/pricing/prime-pricing-engine.ts` (`CONFIG`) — the
 glue adds none. Option A / B totals, an internal-only section (cost, sheet,
