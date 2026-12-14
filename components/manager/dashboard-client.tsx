@@ -10,6 +10,8 @@ import { ChevronLeft, ChevronRight, PackageOpen, Plus, RotateCw, WifiOff } from 
 import { markDesignApprovedManually } from "@/lib/actions/design-approval";
 import {
   approveOrder,
+  releaseAwaitingPayment,
+  sendPickupReminder,
   deleteOrder,
   duplicateOrder,
   getDashboardBoard,
@@ -30,6 +32,7 @@ import { useRealtimeChannel } from "@/lib/realtime/use-realtime-channel";
 import { CHANNELS } from "@/lib/realtime/constants";
 import { StatusStrip, type StatusStripKey } from "@/components/manager/status-strip";
 import { AttentionPanel } from "@/components/manager/attention-panel";
+import { AwaitingPaymentPanel } from "@/components/manager/awaiting-payment-panel";
 import { OrderFilters as OrderFiltersBar } from "@/components/manager/order-filters";
 import { ViewToggle, type OrderView } from "@/components/manager/view-toggle";
 import { OrderCard } from "@/components/orders/order-card";
@@ -159,6 +162,8 @@ export function DashboardClient({
   const [quickActionPendingId, setQuickActionPendingId] = useState<string | null>(null);
   const [assignTarget, setAssignTarget] = useState<OrderListItem | null>(null);
   const [designApproveTarget, setDesignApproveTarget] = useState<OrderListItem | null>(null);
+  const [remindTarget, setRemindTarget] = useState<OrderListItem | null>(null);
+  const [isReminding, startRemindTransition] = useTransition();
   const [isDesignApproving, startDesignApproveTransition] = useTransition();
 
   const toggleSelect = useCallback((id: string) => {
@@ -258,6 +263,7 @@ export function DashboardClient({
         readyPickup: update(current.readyPickup),
         readyDelivery: update(current.readyDelivery),
         deliveredToday: update(current.deliveredToday),
+        awaitingPayment: update(current.awaitingPayment),
       };
     });
     return () => {
@@ -270,6 +276,33 @@ export function DashboardClient({
   // card flips at once but the server call waits APPROVE_UNDO_MS behind an
   // Undo. Each pending approval's commit lives here so it can be flushed early.
   const pendingApprovals = useRef(new Map<string, () => void>());
+
+  // "Show on board" for an unpaid QuickBooks order: it moves to New at once,
+  // and back if the server refuses.
+  const [releasingId, setReleasingId] = useState<string | null>(null);
+  const handleRelease = (order: OrderListItem) => {
+    setReleasingId(order.id);
+    const snapshots = queryClient.getQueriesData<DashboardBoardResult>({ queryKey: ["board"] });
+    queryClient.setQueriesData<DashboardBoardResult>({ queryKey: ["board"] }, (current) =>
+      current
+        ? {
+            ...current,
+            awaitingPayment: current.awaitingPayment.filter((o) => o.id !== order.id),
+            new: [{ ...order, awaitingPayment: false }, ...current.new],
+          }
+        : current
+    );
+    releaseAwaitingPayment(order.id)
+      .then(() => {
+        toast.success(`${order.orderNumber} is on the board`);
+        refreshLists();
+      })
+      .catch((error) => {
+        for (const [key, data] of snapshots) queryClient.setQueryData(key, data);
+        toast.error(error instanceof Error ? error.message : "Couldn't move the order to the board");
+      })
+      .finally(() => setReleasingId(null));
+  };
 
   const handleApprove = (order: OrderListItem) => {
     patchBoardOrder(order.id, { approved: true });
@@ -344,6 +377,21 @@ export function DashboardClient({
     });
   };
 
+  // "Send reminder" on a ready-for-pickup card — same message as when it was marked ready.
+  const confirmRemind = () => {
+    if (!remindTarget) return;
+    const target = remindTarget;
+    startRemindTransition(async () => {
+      const result = await sendPickupReminder(target.id).catch(() => ({
+        sent: false as const,
+        reason: "Couldn't reach the server — try again",
+      }));
+      if (result.sent) toast.success(`Pickup reminder sent to ${result.customerName}`);
+      else toast.error(result.reason);
+      setRemindTarget(null);
+    });
+  };
+
   const handleNewOrder = () => {
     setEditingOrder(null);
     setFormOpen(true);
@@ -404,7 +452,15 @@ export function DashboardClient({
   const totalPages = Math.max(1, Math.ceil(ordersResult.totalCount / ordersResult.pageSize));
 
   const board: DashboardBoardResult =
-    boardQuery.data ?? { new: [], inProgress: [], waitingMaterials: [], readyPickup: [], readyDelivery: [], deliveredToday: [] };
+    boardQuery.data ?? {
+      new: [],
+      inProgress: [],
+      waitingMaterials: [],
+      readyPickup: [],
+      readyDelivery: [],
+      deliveredToday: [],
+      awaitingPayment: [],
+    };
   const boardIsEmpty = Object.values(board).every((section) => section.length === 0);
 
   return (
@@ -437,6 +493,15 @@ export function DashboardClient({
         <AttentionPanel board={board} onOpen={handleOpen} />
       )}
 
+      {view === "board" && (
+        <AwaitingPaymentPanel
+          orders={board.awaitingPayment}
+          onOpen={handleOpen}
+          onRelease={handleRelease}
+          releasingId={releasingId}
+        />
+      )}
+
       <BulkActionsBar
         selectedIds={[...selectedIds]}
         employees={employees}
@@ -466,6 +531,7 @@ export function DashboardClient({
             onAssign={setAssignTarget}
             onApprove={handleApprove}
             onMarkDesignApproved={setDesignApproveTarget}
+            onRemind={setRemindTarget}
             selectedIds={selectedIds}
             onToggleSelect={toggleSelect}
           />
@@ -557,6 +623,21 @@ export function DashboardClient({
         destructive={false}
         pending={isDesignApproving}
         onConfirm={confirmDesignApproved}
+      />
+
+      <ConfirmDialog
+        open={!!remindTarget}
+        onOpenChange={(open) => !open && setRemindTarget(null)}
+        title={`Send ${remindTarget?.customerName ?? "the customer"} a pickup reminder?`}
+        description={
+          remindTarget
+            ? `Resends the WhatsApp saying ${remindTarget.orderNumber} is ready for pickup.`
+            : ""
+        }
+        confirmLabel="Send reminder"
+        destructive={false}
+        pending={isReminding}
+        onConfirm={confirmRemind}
       />
 
       <QuickAssignDialog
@@ -687,6 +768,7 @@ function moveOnBoard(
     readyPickup: without(board.readyPickup),
     readyDelivery: without(board.readyDelivery),
     deliveredToday: without(board.deliveredToday),
+    awaitingPayment: board.awaitingPayment,
   };
   const column = BOARD_COLUMN_FOR_STATUS[status];
   if (column) {

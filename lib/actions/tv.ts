@@ -70,7 +70,9 @@ export async function getTvBoard(): Promise<TvBoardData> {
   const { data: orders, error } = await supabase
     .from("orders")
     .select("id, order_number, customer_name, product, status, priority, delivery_date, delivery_time, item_ready")
-    .eq("archived", false);
+    .eq("archived", false)
+    // QuickBooks orders waiting for a first payment aren't production work yet.
+    .eq("awaiting_payment", false);
   if (error) throw new Error(error.message);
 
   const allOrders = orders ?? [];

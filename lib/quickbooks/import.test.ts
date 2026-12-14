@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockBroadcast, mockRecordAuditLog, mockNotifyOrderCreated, mockNotifyAdminOrderStatusChanged, mockLoadTokens, mockFetchInvoice, mockFetchCustomer } =
-  vi.hoisted(() => ({
+const {
+  mockBroadcast,
+  mockRecordAuditLog,
+  mockNotifyOrderCreated,
+  mockNotifyAdminOrderStatusChanged,
+  mockLoadTokens,
+  mockFetchInvoice,
+  mockFetchCustomer,
+  mockFetchPayment,
+} = vi.hoisted(() => ({
     mockBroadcast: vi.fn(async () => {}),
     mockRecordAuditLog: vi.fn(async () => {}),
     mockNotifyOrderCreated: vi.fn(async () => {}),
@@ -9,6 +17,7 @@ const { mockBroadcast, mockRecordAuditLog, mockNotifyOrderCreated, mockNotifyAdm
     mockLoadTokens: vi.fn(),
     mockFetchInvoice: vi.fn(),
     mockFetchCustomer: vi.fn(),
+    mockFetchPayment: vi.fn(),
   }));
 
 vi.mock("@/lib/audit/log", () => ({ recordAuditLog: mockRecordAuditLog }));
@@ -28,21 +37,26 @@ vi.mock("@/lib/realtime/channels", () => ({
   broadcast: mockBroadcast,
   CHANNELS: { production: "production" },
 }));
-vi.mock("@/lib/quickbooks/client", () => ({
+vi.mock("@/lib/quickbooks/client", async (importOriginal) => ({
+  // paidInvoiceIds is pure — keep the real one.
+  paidInvoiceIds: (await importOriginal<typeof import("@/lib/quickbooks/client")>()).paidInvoiceIds,
   loadTokens: mockLoadTokens,
   fetchInvoice: mockFetchInvoice,
   fetchCustomer: mockFetchCustomer,
+  fetchPayment: mockFetchPayment,
 }));
 
 type Response_ = { data: unknown; error: unknown };
 let tableResponses: Record<string, Response_[]> = {};
 let tableCallCounts: Record<string, number> = {};
 let insertedRows: Record<string, unknown[]> = {};
+let updatedRows: Record<string, unknown[]> = {};
 
 function resetSupabaseMock(responses: Record<string, Response_[]>) {
   tableResponses = responses;
   tableCallCounts = {};
   insertedRows = {};
+  updatedRows = {};
 }
 
 function makeBuilder(table: string, result: Response_) {
@@ -50,6 +64,10 @@ function makeBuilder(table: string, result: Response_) {
     select: () => builder,
     insert: (rows: unknown) => {
       insertedRows[table] = [...(insertedRows[table] ?? []), rows];
+      return builder;
+    },
+    update: (patch: unknown) => {
+      updatedRows[table] = [...(updatedRows[table] ?? []), patch];
       return builder;
     },
     eq: () => builder,
@@ -227,13 +245,74 @@ describe("importInvoice", () => {
     expect((insertedRows.orders?.[0] as { notes: string }).notes).toBe("QuickBooks invoice #2518: NOT PAID — balance KWD 45.5");
   });
 
-  it("does nothing when the invoice was already imported", async () => {
-    resetSupabaseMock({ orders: [{ data: { order_number: "#1120" }, error: null }] });
+  it("holds a new invoice with nothing paid off the board", async () => {
+    resetSupabaseMock(withAdminAndInsert());
+    mockFetchInvoice.mockResolvedValue({ ...PAID_INVOICE, Balance: 45.5 });
 
     await importInvoice(createServiceClient(), "123", "6107");
 
-    expect(mockFetchInvoice).not.toHaveBeenCalled();
+    expect(insertedRows.orders?.[0]).toMatchObject({ awaiting_payment: true, invoice_total: 45.5, invoice_balance: 45.5 });
+  });
+
+  it("puts a new invoice with any payment straight on the board", async () => {
+    resetSupabaseMock(withAdminAndInsert());
+    mockFetchInvoice.mockResolvedValue({ ...PAID_INVOICE, Balance: 20 }); // a deposit
+
+    await importInvoice(createServiceClient(), "123", "6107");
+
+    expect(insertedRows.orders?.[0]).toMatchObject({ awaiting_payment: false, invoice_total: 45.5, invoice_balance: 20 });
+    expect((insertedRows.orders?.[0] as { notes: string }).notes).toBe("QuickBooks invoice #2518: PARTLY PAID — balance KWD 20");
+  });
+
+  it("releases an already-imported order onto the board when the invoice gets its first payment", async () => {
+    const waiting = {
+      id: "order-1",
+      order_number: "#1120",
+      notes: "QuickBooks invoice #2518: NOT PAID — balance KWD 45.5",
+      awaiting_payment: true,
+      invoice_total: 45.5,
+      invoice_balance: 45.5,
+    };
+    resetSupabaseMock({ orders: [{ data: waiting, error: null }, { data: null, error: null }] });
+    mockFetchInvoice.mockResolvedValue({ ...PAID_INVOICE, Balance: 0 });
+
+    const result = await importInvoice(createServiceClient(), "123", "6107");
+
+    expect(result).toEqual({ status: "already_imported", orderNumber: "#1120" });
     expect(insertedRows.orders).toBeUndefined();
+    expect(updatedRows.orders?.[0]).toEqual({
+      invoice_total: 45.5,
+      invoice_balance: 0,
+      notes: "QuickBooks invoice #2518: PAID",
+      awaiting_payment: false,
+    });
+    expect(mockRecordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ newValue: expect.objectContaining({ awaitingPayment: false, paymentReceived: true }) })
+    );
+    expect(mockBroadcast).toHaveBeenCalledWith("production", "order.updated", { orderId: "order-1" });
+  });
+
+  it("writes nothing for an already-imported invoice whose payment hasn't changed", async () => {
+    resetSupabaseMock({
+      orders: [
+        {
+          data: {
+            id: "order-1",
+            order_number: "#1120",
+            notes: "QuickBooks invoice #2518: PAID",
+            awaiting_payment: false,
+            invoice_total: 45.5,
+            invoice_balance: 0,
+          },
+          error: null,
+        },
+      ],
+    });
+
+    await importInvoice(createServiceClient(), "123", "6107");
+
+    expect(updatedRows.orders).toBeUndefined();
+    expect(mockBroadcast).not.toHaveBeenCalled();
   });
 
   it("skips an invoice whose memo names an order that's already on the board", async () => {
@@ -297,5 +376,40 @@ describe("processQuickBooksWebhook", () => {
 
     expect(mockFetchInvoice).toHaveBeenCalledTimes(1);
     expect(mockFetchInvoice).toHaveBeenCalledWith(expect.anything(), "6107");
+  });
+});
+
+describe("processQuickBooksWebhook — payments", () => {
+  it("refreshes every invoice a received payment was applied to", async () => {
+    resetSupabaseMock({
+      orders: [
+        {
+          data: {
+            id: "order-1",
+            order_number: "#1120",
+            notes: "QuickBooks invoice #2518: NOT PAID — balance KWD 45.5",
+            awaiting_payment: true,
+            invoice_total: 45.5,
+            invoice_balance: 45.5,
+          },
+          error: null,
+        },
+        { data: null, error: null },
+      ],
+    });
+    mockFetchPayment.mockResolvedValue({
+      Id: "900",
+      Line: [{ Amount: 10, LinkedTxn: [{ TxnId: "6107", TxnType: "Invoice" }, { TxnId: "55", TxnType: "CreditMemo" }] }],
+    });
+    mockFetchInvoice.mockResolvedValue({ ...PAID_INVOICE, Balance: 35.5 });
+
+    await processQuickBooksWebhook({
+      eventNotifications: [{ realmId: "123", dataChangeEvent: { entities: [{ name: "Payment", id: "900", operation: "Create" }] } }],
+    });
+
+    expect(mockFetchPayment).toHaveBeenCalledWith(expect.anything(), "900");
+    expect(mockFetchInvoice).toHaveBeenCalledTimes(1);
+    expect(mockFetchInvoice).toHaveBeenCalledWith(expect.anything(), "6107");
+    expect(updatedRows.orders?.[0]).toMatchObject({ awaiting_payment: false, invoice_balance: 35.5 });
   });
 });

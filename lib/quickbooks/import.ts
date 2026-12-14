@@ -9,7 +9,17 @@ import { notifyOrderCreated } from "@/lib/notifications/service";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/lib/notifications/constants";
 import { sanitizePhoneInput } from "@/lib/utils/phone";
 import { resolveExistingCustomer } from "@/lib/orders/existing-customer";
-import { fetchCustomer, fetchInvoice, loadTokens, type QboAddress, type QboCustomer, type QboInvoice } from "@/lib/quickbooks/client";
+import {
+  fetchCustomer,
+  fetchInvoice,
+  fetchPayment,
+  loadTokens,
+  paidInvoiceIds,
+  type QboAddress,
+  type QboCustomer,
+  type QboInvoice,
+} from "@/lib/quickbooks/client";
+import { invoicePayment, isAwaitingPayment, paymentNoteLine, replacePaymentNote } from "@/lib/quickbooks/payment";
 
 /**
  * Turns a QuickBooks invoice into an order on the board — the
@@ -18,10 +28,14 @@ import { fetchCustomer, fetchInvoice, loadTokens, type QboAddress, type QboCusto
  * what the manager still has to confirm before approving. Nothing an
  * employee can act on until then. See docs/QUICKBOOKS.md.
  *
- * Every invoice is imported as soon as QuickBooks reports it, paid or not
- * (the shop's call: the job starts on the invoice, and the payment gateway
- * settles the balance later). The notes carry the payment state so the
- * manager sees an outstanding balance before approving.
+ * Every invoice is imported as soon as QuickBooks reports it, but one with
+ * nothing paid yet lands `awaiting_payment`: off the production board, in
+ * the dashboard's "Awaiting payment" list (the shop's call — work starts
+ * once the customer pays something, a deposit included). Each later update
+ * to the invoice, or a payment applied to it, refreshes the order's
+ * invoice total, balance and note, and releases it onto the board on the
+ * first payment. A manager can also release one by hand for a customer
+ * trusted to pay later.
  */
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -48,6 +62,10 @@ export interface MappedOrder {
   deliveryDate: string;
   deliveryTime: string;
   notes: string;
+  invoiceTotal: number;
+  invoiceBalance: number;
+  /** Nothing paid yet — the order waits off the board until a payment lands. */
+  awaitingPayment: boolean;
 }
 
 /** QuickBooks' built-in shipping line uses this fixed item id regardless of what the item is named. */
@@ -128,10 +146,8 @@ export function mapInvoiceToOrder(invoice: QboInvoice, customer: QboCustomer | n
   // The notes carry one thing: the invoice and whether it's paid. The specs
   // live in `finishing`, the memo is the template's terms, and the rest the
   // manager sees on the order itself.
-  const balance = invoice.Balance ?? 0;
-  const currency = invoice.CurrencyRef?.value ?? "KWD";
-  const paymentState = balance > 0 ? `NOT PAID — balance ${currency} ${balance}` : "PAID";
-  const notes = `QuickBooks invoice #${docNumber}: ${paymentState}`;
+  const payment = invoicePayment(invoice);
+  const notes = paymentNoteLine(docNumber, payment, invoice.CurrencyRef?.value ?? "KWD");
 
   return {
     customerName,
@@ -146,27 +162,94 @@ export function mapInvoiceToOrder(invoice: QboInvoice, customer: QboCustomer | n
     deliveryDate,
     deliveryTime: DELIVERY_TIME,
     notes,
+    invoiceTotal: payment.total,
+    invoiceBalance: payment.balance,
+    awaitingPayment: isAwaitingPayment(payment),
   };
 }
 
-/** One webhook delivery can carry several entities; only Invoice create/update events matter here. */
+/**
+ * One webhook delivery can carry several entities. Invoice create/update
+ * imports or refreshes that invoice's order; a Payment create/update
+ * refreshes every invoice it was applied to — so a payment reaches the
+ * board even if QuickBooks doesn't also report the invoice as updated.
+ */
 export async function processQuickBooksWebhook(payload: QuickBooksWebhookPayload): Promise<void> {
   for (const notification of payload.eventNotifications ?? []) {
     const realmId = notification.realmId;
     for (const entity of notification.dataChangeEvent?.entities ?? []) {
-      if (entity.name !== "Invoice" || !entity.id || !realmId) continue;
+      if (!entity.id || !realmId) continue;
       if (entity.operation !== "Create" && entity.operation !== "Update") continue;
+      const supabase = createServiceClient();
       try {
-        await importInvoice(createServiceClient(), realmId, entity.id);
+        if (entity.name === "Invoice") {
+          await importInvoice(supabase, realmId, entity.id);
+        } else if (entity.name === "Payment") {
+          const payment = await fetchPayment(supabase, entity.id);
+          for (const invoiceId of payment ? paidInvoiceIds(payment) : []) {
+            await importInvoice(supabase, realmId, invoiceId);
+          }
+        }
       } catch (error) {
-        console.error(`[quickbooks] import failed for invoice ${entity.id}`, error);
+        console.error(`[quickbooks] ${entity.name} ${entity.id} failed`, error);
       }
     }
   }
 }
 
+interface ImportedOrderRow {
+  id: string;
+  order_number: string;
+  notes: string | null;
+  awaiting_payment: boolean;
+  invoice_total: number | null;
+  invoice_balance: number | null;
+}
+
+/**
+ * Brings an already-imported order's invoice state up to date: total,
+ * balance and the payment line in its notes. The first payment on an order
+ * still awaiting one releases it onto the board. A later refund or voided
+ * payment never pulls an order back off — by then it may be in production.
+ */
+async function syncInvoicePayment(supabase: ServiceClient, order: ImportedOrderRow, invoice: QboInvoice): Promise<void> {
+  const payment = invoicePayment(invoice);
+  const docNumber = invoice.DocNumber ?? invoice.Id;
+  const notes = replacePaymentNote(order.notes, paymentNoteLine(docNumber, payment, invoice.CurrencyRef?.value ?? "KWD"));
+  const release = order.awaiting_payment && !isAwaitingPayment(payment);
+  const unchanged =
+    Number(order.invoice_total) === payment.total && Number(order.invoice_balance) === payment.balance && notes === order.notes;
+  if (unchanged && !release) return;
+
+  const { error } = await supabase
+    .from("orders")
+    .update({
+      invoice_total: payment.total,
+      invoice_balance: payment.balance,
+      notes,
+      ...(release ? { awaiting_payment: false } : {}),
+    })
+    .eq("id", order.id);
+  if (error) throw new Error(error.message);
+
+  if (release) {
+    await recordAuditLog({
+      actorId: null,
+      actorName: "QuickBooks Import",
+      action: "order_updated",
+      entityType: "order",
+      entityId: order.id,
+      orderId: order.id,
+      oldValue: { awaitingPayment: true },
+      newValue: { awaitingPayment: false, paymentReceived: true, invoiceTotal: payment.total, invoiceBalance: payment.balance },
+    });
+    console.info(`[quickbooks] payment received on invoice ${docNumber} — ${order.order_number} is on the board`);
+  }
+  await broadcast(CHANNELS.production, "order.updated", { orderId: order.id });
+}
+
 export type ImportInvoiceResult =
-  | { status: "imported"; orderNumber: string }
+  | { status: "imported"; orderNumber: string; awaitingPayment: boolean }
   | { status: "already_imported"; orderNumber: string }
   | { status: "skipped"; reason: string };
 
@@ -181,18 +264,22 @@ export async function importInvoice(supabase: ServiceClient, realmId: string, in
     return { status: "skipped", reason: "Invoice belongs to a different QuickBooks company" };
   }
 
-  // Cheapest check first: this invoice already produced an order. QuickBooks
-  // fires an update event for every change (sent, paid, closed, edited), so
-  // this path runs far more often than a real import.
+  // This invoice may already have produced an order. QuickBooks fires an
+  // update for every change (sent, paid, closed, edited), so this path runs
+  // far more often than a real import — and it's how a payment reaches an
+  // order waiting for one.
   const { data: existing } = await supabase
     .from("orders")
-    .select("order_number")
+    .select("id, order_number, notes, awaiting_payment, invoice_total, invoice_balance")
     .eq("source", "quickbooks")
     .eq("source_ref", invoiceId)
     .maybeSingle();
-  if (existing) return { status: "already_imported", orderNumber: existing.order_number };
 
   const invoice = await fetchInvoice(supabase, invoiceId);
+  if (existing) {
+    if (invoice) await syncInvoicePayment(supabase, existing, invoice);
+    return { status: "already_imported", orderNumber: existing.order_number };
+  }
   if (!invoice) return { status: "skipped", reason: "Invoice not found in QuickBooks" };
 
   const referenced = findReferencedOrderNumbers(invoice);
@@ -249,6 +336,9 @@ export async function importInvoice(supabase: ServiceClient, realmId: string, in
       created_by: importingAdmin.id,
       source: "quickbooks",
       source_ref: invoiceId,
+      awaiting_payment: mapped.awaitingPayment,
+      invoice_total: mapped.invoiceTotal,
+      invoice_balance: mapped.invoiceBalance,
     })
     .select("id, order_number")
     .single();
@@ -316,5 +406,5 @@ export async function importInvoice(supabase: ServiceClient, realmId: string, in
   // invoicing in QuickBooks, so the alert only repeated what they just did.
 
   await broadcast(CHANNELS.production, "order.created", { orderId: newOrder.id });
-  return { status: "imported", orderNumber: newOrder.order_number };
+  return { status: "imported", orderNumber: newOrder.order_number, awaitingPayment: mapped.awaitingPayment };
 }
