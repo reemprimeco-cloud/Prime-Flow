@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import { isQuoteProductKey, type QuoteProductKey } from "@/lib/quote-requests/products";
-import { phoneKey, sanitizePhoneInput } from "@/lib/utils/phone";
+import { toLatinDigits } from "@/lib/utils/digits";
+import { normalizeMobile } from "@/lib/utils/phone";
 
 interface ValidationMessages {
   nameRequired: string;
@@ -22,7 +23,7 @@ export type OrderRequestLanguage = "ar" | "en";
 const MESSAGES: Record<OrderRequestLanguage, ValidationMessages> = {
   en: {
     nameRequired: "Your name is required",
-    mobileInvalid: "Enter your 8-digit Kuwait mobile number, e.g. 5000 1111",
+    mobileInvalid: "Enter a valid mobile number, e.g. 5000 1111 or +971 50 123 4567",
     productRequired: "Choose a product",
     sizeRequired: "Size is required — write “don't know” if you're not sure",
     wholeNumbers: "Whole numbers only",
@@ -35,7 +36,7 @@ const MESSAGES: Record<OrderRequestLanguage, ValidationMessages> = {
   },
   ar: {
     nameRequired: "الاسم مطلوب",
-    mobileInvalid: "اكتبوا رقم الجوال الكويتي من 8 أرقام، مثال: 5000 1111",
+    mobileInvalid: "اكتبوا رقم جوال صحيح، مثال: 5000 1111 أو +971 50 123 4567",
     productRequired: "اختاروا المنتج",
     sizeRequired: "المقاس مطلوب — اكتبوا «ما أعرف» لو مو متأكدين",
     wholeNumbers: "أرقام صحيحة فقط",
@@ -61,7 +62,11 @@ function buildItemSchema(m: ValidationMessages) {
         .refine(isQuoteProductKey, m.productRequired)
         .transform((value) => value as QuoteProductKey),
       size: z.string().trim().min(1, m.sizeRequired).max(100),
-      quantity: z.coerce.number().int(m.wholeNumbers).positive(m.positive),
+      // Arabic-Indic digits ("١٠٠") are folded first — Number() reads them as NaN.
+      quantity: z.preprocess(
+        (v) => (typeof v === "string" ? toLatinDigits(v).replace(/[,\s]/g, "") : v),
+        z.coerce.number().int(m.wholeNumbers).positive(m.positive),
+      ),
       notes: z.string().trim().max(1000).optional().or(z.literal("")),
     })
     .superRefine((item, ctx) => {
@@ -88,22 +93,24 @@ export function createOrderRequestSchema(lang: OrderRequestLanguage) {
   return z
     .object({
       customerName: z.string().trim().min(1, m.nameRequired).max(200),
-      // Always stored as +965 and exactly 8 digits — the shop messages this
-      // number back on WhatsApp, which needs E.164 to reach anyone. The
-      // customer can type it however a phone keyboard gives it — "5000
-      // 1111", "+965 5000 1111", "0096550001111", Arabic-Indic digits — and
-      // phoneKey reduces it to the local 8 digits; anything that doesn't come
-      // out as exactly 8 digits is rejected rather than guessed at, which is
-      // what once let bad input through as an unreachable number.
+      // Any country's number is accepted — customers come from the Gulf,
+      // Europe, China and India, not only Kuwait. Digits are always converted
+      // to ASCII; a Kuwait number (8 digits, however it's typed) is stored as
+      // +965XXXXXXXX, another country typed with "+" or "00" as +<number>.
+      // Only something that can't be a phone number (under 6 or over 15
+      // digits) is rejected. See normalizeMobile.
       customerMobile: z
         .string()
         .trim()
-        .max(30)
-        .transform((val) => {
-          const local = phoneKey(sanitizePhoneInput(val));
-          return /^\d{8}$/.test(local) ? `+965${local}` : val;
-        })
-        .refine((val) => /^\+965\d{8}$/.test(val), m.mobileInvalid),
+        .max(40)
+        .transform((val, ctx) => {
+          const normalized = normalizeMobile(val);
+          if (!normalized) {
+            ctx.addIssue({ code: "custom", message: m.mobileInvalid });
+            return z.NEVER;
+          }
+          return normalized;
+        }),
       items: z.array(buildItemSchema(m)).min(1, m.productRequired),
       fulfillmentType: z.enum(["pickup", "delivery"]),
       // Optional preferences — left blank, the shop agrees a time with the
@@ -118,9 +125,9 @@ export function createOrderRequestSchema(lang: OrderRequestLanguage) {
       // direct confirmation from an Armada integration engineer — see
       // lib/armada/client.ts and docs/ARMADA_DELIVERY.md.
       deliveryArea: z.string().trim().max(100).optional().or(z.literal("")),
-      deliveryBlock: z.string().trim().max(30).optional().or(z.literal("")),
-      deliveryStreet: z.string().trim().max(200).optional().or(z.literal("")),
-      deliveryBuildingNumber: z.string().trim().max(30).optional().or(z.literal("")),
+      deliveryBlock: z.string().trim().max(30).transform(toLatinDigits).optional().or(z.literal("")),
+      deliveryStreet: z.string().trim().max(200).transform(toLatinDigits).optional().or(z.literal("")),
+      deliveryBuildingNumber: z.string().trim().max(30).transform(toLatinDigits).optional().or(z.literal("")),
     })
     .superRefine((data, ctx) => {
       if (data.fulfillmentType !== "delivery") return;

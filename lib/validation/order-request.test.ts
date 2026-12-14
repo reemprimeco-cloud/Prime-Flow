@@ -26,14 +26,51 @@ describe("order request mobile number", () => {
     expect(mobile("+٩٦٥ ٥٠٠٠ ١١١١")).toBe("+96550001111");
   });
 
+  it("accepts a leading trunk 0 and Arabic digits mixed with it", () => {
+    expect(mobile("050001111")).toBe("+96550001111");
+    expect(mobile("٠٥٠٠٠١١١١")).toBe("+96550001111");
+  });
+
+  it("accepts Arabic-Indic digits in quantity and the delivery address, stored as plain digits", () => {
+    const result = parse({
+      items: [{ ...item, quantity: "١٠٠٠" }],
+      fulfillmentType: "delivery",
+      deliveryArea: "السالمية",
+      deliveryBlock: "٥",
+      deliveryStreet: "شارع ١٢",
+      deliveryBuildingNumber: "٣٤",
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.items[0].quantity).toBe(1000);
+    expect(result.data.deliveryBlock).toBe("5");
+    expect(result.data.deliveryStreet).toBe("شارع 12");
+    expect(result.data.deliveryBuildingNumber).toBe("34");
+  });
+
   it("strips invisible marks pasted from WhatsApp", () => {
     expect(mobile("‪+965 5000 1111‬")).toBe("+96550001111");
   });
 
-  it("rejects a number that isn't 8 digits after the country code", () => {
-    expect(mobile("5000111")).toBeNull();
-    expect(mobile("500011112")).toBeNull();
-    expect(mobile("+971501234567")).toBeNull();
+  it("accepts numbers from other countries, with digits converted to ASCII", () => {
+    expect(mobile("+971 50 123 4567")).toBe("+971501234567");
+    expect(mobile("00971501234567")).toBe("+971501234567");
+    expect(mobile("+٩٧١ ٥٠ ١٢٣ ٤٥٦٧")).toBe("+971501234567");
+    expect(mobile("+44 7911 123456")).toBe("+447911123456");
+    expect(mobile("+86 138 0013 8000")).toBe("+8613800138000");
+    expect(mobile("+91 98765 43210")).toBe("+919876543210");
+    expect(mobile("+966 55 123 4567")).toBe("+966551234567");
+  });
+
+  it("keeps a number with no country code as its digits instead of guessing a country", () => {
+    expect(mobile("0501234567")).toBe("0501234567");
+    expect(mobile("٠٥٠١٢٣٤٥٦٧")).toBe("0501234567");
+  });
+
+  it("rejects only what can't be a phone number", () => {
+    expect(mobile("123")).toBeNull();
+    expect(mobile("N/A")).toBeNull();
+    expect(mobile("+1234567890123456")).toBeNull();
     expect(mobile("")).toBeNull();
   });
 });

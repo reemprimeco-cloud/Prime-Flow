@@ -212,13 +212,13 @@ describe("submitOrderRequest", () => {
     expect(insertsByTable.quote_requests).toBeUndefined();
   });
 
-  // Any format of an 8-digit Kuwait number is accepted (see
-  // lib/validation/order-request.test.ts); a short one is not guessed at.
-  it("rejects a mobile number that isn't 8 digits", async () => {
+  // Any country's number is accepted (see lib/validation/order-request.test.ts);
+  // only something that can't be a phone number is turned away.
+  it("rejects a mobile number that can't be a phone number", async () => {
     const fd = minimalRequestFormData();
-    fd.set("customerMobile", "5501111");
+    fd.set("customerMobile", "123");
 
-    await expect(submitOrderRequest(fd)).rejects.toThrow("8");
+    await expect(submitOrderRequest(fd)).rejects.toThrow("5000 1111");
     expect(insertsByTable.quote_requests).toBeUndefined();
   });
 
