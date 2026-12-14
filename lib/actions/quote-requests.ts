@@ -9,7 +9,9 @@ import { broadcast, CHANNELS } from "@/lib/realtime/channels";
 import { isDemoMode } from "@/lib/demo/mode";
 import { getDemoQuoteRequests } from "@/lib/demo/data";
 import { signUrls } from "@/lib/actions/orders";
+import { ESTIMATE_ITEM_BY_PRODUCT } from "@/lib/quote-requests/estimate-items";
 import { formatQuoteNumber, parseQuoteItems, type QuoteRequestItem } from "@/lib/quote-requests/format";
+import { QUOTE_PRODUCT_KEYS } from "@/lib/quote-requests/products";
 import {
   createCustomer,
   createEstimate,
@@ -165,6 +167,7 @@ export async function setQuoteRequestStatus(requestId: string, status: QuoteRequ
 // ---------------------------------------------------------------------------
 
 const estimateLineSchema = z.object({
+  product: z.enum(QUOTE_PRODUCT_KEYS),
   description: z.string().trim().min(1).max(500),
   qty: z.number().int().positive().max(1_000_000),
   unitPrice: z.number().nonnegative().max(100_000),
@@ -189,7 +192,7 @@ export type CreateQuoteEstimateResult =
  */
 export async function createQuoteEstimate(input: {
   requestId: string;
-  lines: { description: string; qty: number; unitPrice: number; amount: number }[];
+  lines: { product: string; description: string; qty: number; unitPrice: number; amount: number }[];
 }): Promise<CreateQuoteEstimateResult> {
   await requireAdmin();
   if (isDemoMode()) return { ok: false, message: DEMO_WRITE_ERROR };
@@ -210,10 +213,20 @@ export async function createQuoteEstimate(input: {
     const displayName = qboDisplayName(request.customer_name);
     if (!displayName) return { ok: false, message: "The customer has no name." };
 
-    const itemName = estimateItemName();
-    const item = await findItemByName(supabase, itemName);
-    if (!item) {
-      return { ok: false, message: `QuickBooks has no active item named “${itemName}”. Create it as a Service, then try again.` };
+    // One QuickBooks item per product (so sales report per product); the
+    // generic item stands in for any product whose own item isn't there.
+    const fallbackName = estimateItemName();
+    const fallback = await findItemByName(supabase, fallbackName);
+    const itemIds = new Map<string, string>();
+    for (const line of parsed.data.lines) {
+      const wanted = ESTIMATE_ITEM_BY_PRODUCT[line.product];
+      if (itemIds.has(wanted)) continue;
+      const found = wanted === fallbackName ? fallback : await findItemByName(supabase, wanted);
+      const id = (found ?? fallback)?.Id;
+      if (!id) {
+        return { ok: false, message: `QuickBooks has no active item named “${wanted}” or “${fallbackName}”. Create one as a Service, then try again.` };
+      }
+      itemIds.set(wanted, id);
     }
 
     const customer =
@@ -222,8 +235,7 @@ export async function createQuoteEstimate(input: {
 
     const estimate = await createEstimate(supabase, {
       customerId: customer.Id,
-      itemId: item.Id,
-      lines: parsed.data.lines,
+      lines: parsed.data.lines.map(({ product, ...line }) => ({ ...line, itemId: itemIds.get(ESTIMATE_ITEM_BY_PRODUCT[product])! })),
       privateNote: `Prime Flow ${formatQuoteNumber(request.request_seq)}`,
     });
 
