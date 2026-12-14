@@ -38,6 +38,15 @@ Intuit Developer app (`developer.intuit.com`, signed in as the QuickBooks compan
 3. **Webhooks → Production**: endpoint `https://flow.primekw.net/api/webhooks/quickbooks`, entities **Invoice** and **Payment**, operations Create + Update; copy the Verifier Token → `QUICKBOOKS_WEBHOOK_VERIFIER`.
 4. Deploy, then **Diagnostics → Connect QuickBooks** (admin only; `app/api/integrations/quickbooks/connect` → Intuit → `.../callback`). Authorize the company once.
 
+## Estimates ("Price this")
+
+The only write the app makes to QuickBooks: `createQuoteEstimate`
+(`lib/actions/quote-requests.ts`) → `createEstimate` in `lib/quickbooks/client.ts`.
+It creates an Estimate from the priced quote request — never an invoice, never
+emailed. Needs an active service item named `Paper print` (or
+`QUICKBOOKS_ESTIMATE_ITEM_NAME`). The customer is looked up by display name
+(`:` replaced with `-`) and created when missing. See `docs/ORDER_REQUEST.md`.
+
 ## Tokens
 
 `integration_tokens` (migration `0027`) holds the one connected company: realm id, access token (1h), refresh token (~100 days, **rotated on every refresh** — which is why this is a table and not an env var). `getValidAccessToken` refreshes a couple of minutes before expiry and persists the new pair. A refresh token lapses after 100 days without use; the Diagnostics page shows the expiry and turns the button into *Reconnect*.

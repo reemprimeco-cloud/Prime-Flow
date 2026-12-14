@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { format, formatDistanceToNow } from "date-fns";
-import { Check, Copy, FileText, Loader2, MessageCircle, Paperclip, RotateCcw, Store, Truck, X } from "lucide-react";
+import { Calculator, Check, Copy, FileText, Loader2, MessageCircle, Paperclip, RotateCcw, Store, Truck, X } from "lucide-react";
 
 import {
   listQuoteRequests,
@@ -19,6 +19,7 @@ import {
 import { quoteProductLabel, quoteProductPaper } from "@/lib/quote-requests/products";
 import { useRealtimeChannel } from "@/lib/realtime/use-realtime-channel";
 import { CHANNELS } from "@/lib/realtime/constants";
+import { PriceThisSheet } from "@/components/manager/price-this-sheet";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -196,6 +197,7 @@ function QuoteRequestCard({
   onCopy: () => void;
   onStatus: (status: QuoteRequestStatus) => void;
 }) {
+  const [pricing, setPricing] = useState(false);
   const created = new Date(request.createdAt);
   const when = [request.preferredDate, request.preferredTime].filter(Boolean).join(" ");
   const address = [
@@ -336,6 +338,11 @@ function QuoteRequestCard({
             <MessageCircle /> WhatsApp
           </a>
         </Button>
+        {(request.status === "new" || request.status === "quoted") && (
+          <Button type="button" variant="default" size="sm" onClick={() => setPricing(true)}>
+            <Calculator /> Price this
+          </Button>
+        )}
 
         <span className="flex-1" />
 
@@ -371,6 +378,8 @@ function QuoteRequestCard({
           </Button>
         )}
       </div>
+      {/* Stays mounted so a QuickBooks estimate made in this sheet isn't forgotten (and made twice) on reopen. */}
+      <PriceThisSheet request={request} open={pricing} onOpenChange={setPricing} onQuoted={() => onStatus("quoted")} />
     </Card>
   );
 }

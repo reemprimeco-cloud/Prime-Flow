@@ -85,6 +85,46 @@ size, quantity, **paper**, notes), the hand-over, and attachments, with:
 - **Mark quoted / Mark invoiced / Close / Reopen** — manual bookkeeping so the
   list doesn't pile up. It never creates an order or touches QuickBooks.
 
+## Price this
+
+Each card in status New or Quoted has a **Price this** button. It opens an
+Arabic / RTL bottom sheet (a deliberate exception to the English-only manager
+UI — the pricer works in Arabic and the output is an Arabic message) with one
+editable row per item, prefilled from the request:
+
+- product → pricing mode and default material (`lib/pricing/price-this.ts`):
+  cards `matt350`, flyer `matt170`, booklet `matt170`, notebook `paper80`,
+  paper bag `fb250`, box `matt350`, calendar `matt350`. Booklets use
+  `priceBooklet`; roll-up/banner, the three stickers and "other" start as a
+  fixed unit price (`priceFixed` — the engine has no vinyl/sticker material;
+  switch a row to "حسب الورق" to price it from paper).
+- size is parsed from `10x10`, `10×10`, `10*10`, `10x10x10`, Arabic digits,
+  mm; `A4`/`A5` when there are no numbers. Notes only *hint*: `مطفي` /
+  `لامنيشن` → lamination 1 side, `وجهين` → 2 sides.
+- **Markup %** (optional, whole quote) overrides the tiers.
+- **"ورقة وعدد القطع يدويًا"** forces a sheet and pieces-per-sheet (boxes); it
+  opens by itself when a size fits no sheet.
+
+All numbers come from `lib/pricing/prime-pricing-engine.ts` (`CONFIG`) — the
+glue adds none. Option A / B totals, an internal-only section (cost, sheet,
+ups, sheets, markup, engine notes), then three explicit actions — nothing is
+ever sent automatically:
+
+- **نسخ الرسالة** — the Arabic message for the chosen option (no cost, markup,
+  reserve or the 0.250 fee; English digits; `_www.primekw.net_`).
+- **واتساب** — opens `wa.me/<digits>?text=…`; marks the request Quoted.
+- **عرض سعر QuickBooks** — after a confirmation (customer + total) creates an
+  **Estimate** (never an invoice, never emailed — no `BillEmail`, no `/send`)
+  with one line per item at the real qty and a 5–6 decimal unit price; marks the
+  request Quoted. The customer is matched in QuickBooks by display name, or
+  created with their mobile. Lines are booked on the QuickBooks service item
+  **`Paper print`** (override with `QUICKBOOKS_ESTIMATE_ITEM_NAME`) — it must
+  exist and be active. The `PrivateNote` is `Prime Flow Q-101`.
+
+Estimates created through the API don't carry the Terms & Conditions memo
+(bank/IBAN) that the QuickBooks template adds in the UI — add it in QuickBooks
+before sending the estimate from there, if you do.
+
 ## Getting the link to customers
 
 This app never sends the `/order-request` link itself — that's the

@@ -248,13 +248,29 @@ async function apiGet<T>(supabase: ServiceClient, path: string): Promise<T | nul
   });
   if (res.status === 404) return null;
   const body = await res.json().catch(() => null);
-  if (!res.ok) {
-    const fault = (body as { Fault?: { Error?: { Message?: string; Detail?: string }[] } } | null)?.Fault?.Error?.[0];
-    const err = new QuickBooksApiError(fault?.Detail || fault?.Message || `QuickBooks API error (${res.status})`);
-    err.status = res.status;
-    err.body = body;
-    throw err;
-  }
+  if (!res.ok) throw apiError(res.status, body);
+  return body as T;
+}
+
+function apiError(status: number, body: unknown): QuickBooksApiError {
+  const fault = (body as { Fault?: { Error?: { Message?: string; Detail?: string }[] } } | null)?.Fault?.Error?.[0];
+  const err = new QuickBooksApiError(fault?.Detail || fault?.Message || `QuickBooks API error (${status})`);
+  err.status = status;
+  err.body = body;
+  return err;
+}
+
+async function apiPost<T>(supabase: ServiceClient, path: string, payload: unknown): Promise<T> {
+  const { accessToken, realmId } = await getValidAccessToken(supabase);
+  const url = `${apiBase()}/v3/company/${encodeURIComponent(realmId)}${path}${path.includes("?") ? "&" : "?"}minorversion=${MINOR_VERSION}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw apiError(res.status, body);
   return body as T;
 }
 
@@ -293,6 +309,89 @@ export function paidInvoiceIds(payment: QboPayment): string[] {
 export async function fetchCustomer(supabase: ServiceClient, customerId: string): Promise<QboCustomer | null> {
   const body = await apiGet<{ Customer?: QboCustomer }>(supabase, `/customer/${encodeURIComponent(customerId)}`);
   return body?.Customer ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Writes — estimates ("Price this")
+// ---------------------------------------------------------------------------
+
+/** The service item every estimate line is booked against; override with QUICKBOOKS_ESTIMATE_ITEM_NAME. */
+export function estimateItemName(): string {
+  return process.env.QUICKBOOKS_ESTIMATE_ITEM_NAME?.trim() || "Paper print";
+}
+
+/** A QuickBooks query string literal — backslash and quote escaped. */
+function qboLiteral(value: string): string {
+  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+/** DisplayName can't contain ":" (QuickBooks reads it as a sub-customer separator) and is capped at 100 chars. */
+export function qboDisplayName(name: string): string {
+  return name.replace(/:/g, "-").replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+export async function findCustomerByDisplayName(supabase: ServiceClient, displayName: string): Promise<QboCustomer | null> {
+  const query = `select * from Customer where DisplayName = ${qboLiteral(displayName)} maxresults 1`;
+  const body = await apiGet<{ QueryResponse?: { Customer?: QboCustomer[] } }>(supabase, `/query?query=${encodeURIComponent(query)}`);
+  return body?.QueryResponse?.Customer?.[0] ?? null;
+}
+
+export async function createCustomer(supabase: ServiceClient, displayName: string, mobile: string | null): Promise<QboCustomer> {
+  const body = await apiPost<{ Customer: QboCustomer }>(supabase, "/customer", {
+    DisplayName: displayName,
+    ...(mobile ? { Mobile: { FreeFormNumber: mobile } } : {}),
+  });
+  return body.Customer;
+}
+
+export interface QboItem {
+  Id: string;
+  Name?: string;
+}
+
+export async function findItemByName(supabase: ServiceClient, name: string): Promise<QboItem | null> {
+  const query = `select * from Item where Name = ${qboLiteral(name)} and Active = true maxresults 1`;
+  const body = await apiGet<{ QueryResponse?: { Item?: QboItem[] } }>(supabase, `/query?query=${encodeURIComponent(query)}`);
+  return body?.QueryResponse?.Item?.[0] ?? null;
+}
+
+export interface EstimateLineInput {
+  description: string;
+  qty: number;
+  unitPrice: number;
+  amount: number;
+}
+
+export interface CreatedEstimate {
+  id: string;
+  docNumber: string | null;
+  total: number;
+}
+
+/**
+ * Creates an Estimate (not an invoice). It is never emailed: no BillEmail, no
+ * EmailStatus, and /estimate/{id}/send is never called — the customer gets
+ * the WhatsApp message, and sees the estimate only if staff send it.
+ */
+export async function createEstimate(
+  supabase: ServiceClient,
+  input: { customerId: string; itemId: string; lines: EstimateLineInput[]; privateNote: string }
+): Promise<CreatedEstimate> {
+  const body = await apiPost<{ Estimate: { Id: string; DocNumber?: string; TotalAmt?: number } }>(supabase, "/estimate", {
+    CustomerRef: { value: input.customerId },
+    PrivateNote: input.privateNote,
+    Line: input.lines.map((line) => ({
+      DetailType: "SalesItemLineDetail",
+      Description: line.description,
+      Amount: line.amount,
+      SalesItemLineDetail: {
+        ItemRef: { value: input.itemId },
+        Qty: line.qty,
+        UnitPrice: line.unitPrice,
+      },
+    })),
+  });
+  return { id: body.Estimate.Id, docNumber: body.Estimate.DocNumber ?? null, total: body.Estimate.TotalAmt ?? 0 };
 }
 
 // ---------------------------------------------------------------------------
