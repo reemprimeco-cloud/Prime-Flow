@@ -28,7 +28,10 @@ Per item, four fields only:
    cutting, design…").
 
 Plus an optional design file or reference photo; the customer's name and
-mobile; pickup or delivery (a structured Kuwait address when delivery — area,
+mobile (any country's number is accepted — Arabic digits are converted to
+English; a Kuwait number is stored as `+965XXXXXXXX`, another country typed
+with `+` or `00` as `+<number>`, and only something that can't be a phone
+number, under 6 or over 15 digits, is rejected); pickup or delivery (a structured Kuwait address when delivery — area,
 block, street, building — which is what Armada prices from); and an optional
 preferred date and time. "Add item" repeats the four fields.
 

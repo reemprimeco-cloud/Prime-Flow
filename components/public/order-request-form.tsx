@@ -116,6 +116,7 @@ const STRINGS = {
     namePlaceholder: "مثال: أحمد العتيبي",
     mobile: "رقم الجوال",
     mobilePlaceholder: "5000 1111",
+    mobileHint: "أرقام الكويت 8 أرقام بس. من برا الكويت اكتبوا + ورمز الدولة، مثال: +971 50 123 4567",
     whatToPrint: "شنو حابين تطبعون؟",
     item: "الصنف",
     product: "المنتج",
@@ -168,6 +169,7 @@ const STRINGS = {
     namePlaceholder: "e.g. Ahmad Al-Otaibi",
     mobile: "Mobile Number",
     mobilePlaceholder: "5000 1111",
+    mobileHint: "Kuwait numbers: just the 8 digits. From abroad, start with + and your country code, e.g. +971 50 123 4567",
     whatToPrint: "What do you need printed?",
     item: "Item",
     product: "Product",
@@ -361,21 +363,17 @@ export function OrderRequestForm() {
               />
             </Field>
             <Field label={t.mobile} error={errors.customerMobile?.message}>
-              {/* +965 is fixed in front — the customer types only their 8 digits (any other way they type it still works). */}
-              <div dir="ltr" className="relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-sm font-medium text-muted-foreground">
-                  +965
-                </span>
-                <Input
-                  {...register("customerMobile")}
-                  aria-invalid={!!errors.customerMobile}
-                  placeholder={t.mobilePlaceholder}
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel-national"
-                  className="pl-16"
-                />
-              </div>
+              {/* Kuwait numbers need only their 8 digits; any other country is typed with + and its code. Arabic digits are converted on the server. */}
+              <Input
+                {...register("customerMobile")}
+                aria-invalid={!!errors.customerMobile}
+                placeholder={t.mobilePlaceholder}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                dir="ltr"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">{t.mobileHint}</p>
             </Field>
           </div>
 
