@@ -282,11 +282,15 @@ export async function POST(request: Request) {
 
   // The same order arrives again on every later update (and as a retry) —
   // import it once. The import's audit-log entry carries the WooCommerce id.
+  // The entry's order_id goes null when the imported order is deleted, and a
+  // deleted order is no longer "imported" — so a manager who removes one and
+  // the customer then pays it still gets it on the board.
   const { data: alreadyImported } = await supabase
     .from("audit_logs")
     .select("id")
     .eq("action", "order_created")
     .eq("new_value->>wooOrderId", String(order.id))
+    .not("order_id", "is", null)
     .limit(1);
   if (alreadyImported && alreadyImported.length > 0) {
     return NextResponse.json({ received: true, skipped: "already imported" });

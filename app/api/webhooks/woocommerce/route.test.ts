@@ -48,6 +48,7 @@ function makeBuilder(table: string, result: Response_) {
       return builder;
     },
     eq: () => builder,
+    not: () => builder,
     order: () => builder,
     limit: () => builder,
     single: () => builder,
