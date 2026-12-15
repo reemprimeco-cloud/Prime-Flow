@@ -84,7 +84,9 @@ Desktop (`lg` and up) is untouched — the 260px sidebar behaves exactly as befo
 
 ## WooCommerce order auto-import
 
-`app/api/webhooks/woocommerce/route.ts` receives WooCommerce's `order.created` webhook and creates a matching order on the board, so an online order doesn't have to be retyped by hand. Configure in WooCommerce: **Settings → Advanced → Webhooks → Add webhook**, Topic "Order created", Delivery URL `https://primeflowboard.netlify.app/api/webhooks/woocommerce`, Secret = `WOOCOMMERCE_WEBHOOK_SECRET`.
+`app/api/webhooks/woocommerce/route.ts` receives WooCommerce's `order.created` and `order.updated` webhooks and creates a matching order on the board **once the order is paid**, so an online order doesn't have to be retyped by hand. Configure in WooCommerce: **Settings → Advanced → Webhooks → Add webhook** *twice* — Topic "Order created" and Topic "Order updated" — both with Delivery URL `https://primeflowboard.netlify.app/api/webhooks/woocommerce` and Secret = `WOOCOMMERCE_WEBHOOK_SECRET`.
+
+**Only successfully paid orders are imported** (WooCommerce status `processing` or `completed`). WooCommerce fires "Order created" the moment the customer reaches checkout, with status `pending` (pending payment) — often an abandoned or unpaid order — so that event imports nothing on its own; the "Order updated" event when payment lands is what brings it onto the board. `pending`, `on-hold`, `failed`, `cancelled`, `refunded`, `draft` and a missing status are all skipped. An order is imported at most once: the import's audit-log entry carries the WooCommerce id (`new_value.wooOrderId`), and later updates of the same order find it and stop.
 
 Authenticated by WooCommerce's `x-wc-webhook-signature` header — base64 HMAC-SHA256 of the raw request body, compared with `crypto.timingSafeEqual`. Fails closed: no secret configured, or any signature mismatch, returns 403 without touching the database. Runs on the Node.js runtime for `crypto`, same as the Twilio status webhook.
 

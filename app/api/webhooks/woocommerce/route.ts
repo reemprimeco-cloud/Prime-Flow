@@ -13,11 +13,20 @@ import { resolveExistingCustomer } from "@/lib/orders/existing-customer";
 import { DESIGN_EXTENSIONS, MAX_FETCHED_FILE_BYTES } from "@/lib/files/constants";
 
 /**
- * Auto-imports a WooCommerce order the moment it's placed — configure in
- * WooCommerce: Settings > Advanced > Webhooks > Add webhook, Topic
- * "Order created", Delivery URL
- * https://primeflowboard.netlify.app/api/webhooks/woocommerce, Secret =
+ * Auto-imports a WooCommerce order once it is PAID — configure in
+ * WooCommerce: Settings > Advanced > Webhooks, add two webhooks, Topics
+ * "Order created" and "Order updated", both with Delivery URL
+ * https://primeflowboard.netlify.app/api/webhooks/woocommerce and Secret =
  * WOOCOMMERCE_WEBHOOK_SECRET below (must match exactly).
+ *
+ * Only a successfully paid order (status `processing` or `completed`)
+ * reaches the board. WooCommerce fires "Order created" the moment the
+ * customer reaches checkout — status `pending` (pending payment), before
+ * they've paid, and often never paid at all — so that event alone imports
+ * nothing; the "Order updated" event when payment lands is what imports it.
+ * Either topic can be the one that carries the paid order (a cash/bank
+ * order is created already `processing`), and an order is imported at most
+ * once however many updates follow it.
  *
  * WooCommerce doesn't know this shop's print-specific fields (paper, size,
  * finishing) or a requested delivery date/time, and "pickup vs delivery" is
@@ -65,6 +74,7 @@ interface WooCommerceShippingLine {
 interface WooCommerceOrder {
   id: number;
   number?: string;
+  status?: string;
   date_created?: string;
   currency?: string;
   total?: string;
@@ -74,6 +84,14 @@ interface WooCommerceOrder {
   line_items?: WooCommerceLineItem[];
   shipping_lines?: WooCommerceShippingLine[];
 }
+
+/**
+ * WooCommerce statuses that mean the customer has really paid: `processing`
+ * (paid, awaiting fulfilment) and `completed`. Everything else — `pending`
+ * (pending payment), `on-hold`, `failed`, `cancelled`, `refunded`, `draft`
+ * — is not a job to print. A missing status is treated as unpaid: fail closed.
+ */
+const PAID_STATUSES = new Set(["processing", "completed"]);
 
 function verifySignature(rawBody: string, signatureHeader: string | null, secret: string): boolean {
   if (!signatureHeader) return false;
@@ -239,11 +257,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ received: true });
   }
 
-  // Only order.created is wired up — configuring any other topic on the
-  // WooCommerce side is a setup mistake, not something to act on silently.
-  if (topic && topic !== "order.created") {
+  // order.created and order.updated are wired up (payment usually arrives as
+  // an update) — any other topic is a setup mistake, not something to act
+  // on silently.
+  if (topic && topic !== "order.created" && topic !== "order.updated") {
     console.warn(`[woocommerce] ignoring unexpected topic "${topic}"`);
     return NextResponse.json({ received: true });
+  }
+
+  // Only a paid order goes on the board. A pending-payment order is ignored
+  // here and imported later, if and when its payment update arrives.
+  if (!PAID_STATUSES.has((order.status ?? "").toLowerCase())) {
+    console.info(`[woocommerce] order ${order.id} is "${order.status ?? "unknown"}", not paid — not imported`);
+    return NextResponse.json({ received: true, skipped: "not paid" });
   }
 
   const lineItems = order.line_items ?? [];
@@ -253,6 +279,18 @@ export async function POST(request: Request) {
   }
 
   const supabase = createServiceClient();
+
+  // The same order arrives again on every later update (and as a retry) —
+  // import it once. The import's audit-log entry carries the WooCommerce id.
+  const { data: alreadyImported } = await supabase
+    .from("audit_logs")
+    .select("id")
+    .eq("action", "order_created")
+    .eq("new_value->>wooOrderId", String(order.id))
+    .limit(1);
+  if (alreadyImported && alreadyImported.length > 0) {
+    return NextResponse.json({ received: true, skipped: "already imported" });
+  }
 
   const { data: admins } = await supabase
     .from("employees")
