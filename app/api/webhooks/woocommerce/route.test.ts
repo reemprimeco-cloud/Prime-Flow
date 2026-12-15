@@ -84,6 +84,7 @@ const SECRET = "woo-test-secret";
 const WOO_ORDER = {
   id: 4412,
   number: "4412",
+  status: "processing",
   date_created: "2026-08-01T10:00:00",
   currency: "KWD",
   total: "45.500",
@@ -242,12 +243,58 @@ describe("WooCommerce order webhook", () => {
     expect(insertedRows.orders).toBeUndefined();
   });
 
-  it("ignores a topic other than order.created", async () => {
+  it("ignores a topic other than order.created / order.updated", async () => {
     resetSupabaseMock(withAdminAndInsert());
 
-    await POST(makeRequest(WOO_ORDER, { topic: "order.updated" }));
+    await POST(makeRequest(WOO_ORDER, { topic: "order.deleted" }));
 
     expect(insertedRows.orders).toBeUndefined();
+  });
+
+  it("does not import an order that is still pending payment", async () => {
+    resetSupabaseMock(withAdminAndInsert());
+
+    const response = await POST(makeRequest({ ...WOO_ORDER, status: "pending" }));
+
+    expect(response.status).toBe(200);
+    expect(insertedRows.orders).toBeUndefined();
+    expect(mockBroadcast).not.toHaveBeenCalled();
+    expect(mockNotifyAdminOrderStatusChanged).not.toHaveBeenCalled();
+  });
+
+  it("does not import on-hold, failed, cancelled, refunded or status-less orders", async () => {
+    for (const status of ["on-hold", "failed", "cancelled", "refunded", "draft", undefined]) {
+      resetSupabaseMock(withAdminAndInsert());
+      await POST(makeRequest({ ...WOO_ORDER, status }));
+      expect(insertedRows.orders).toBeUndefined();
+    }
+  });
+
+  it("imports an order when payment arrives as an order.updated event", async () => {
+    resetSupabaseMock(withAdminAndInsert());
+
+    const response = await POST(makeRequest({ ...WOO_ORDER, status: "processing" }, { topic: "order.updated" }));
+
+    expect(response.status).toBe(200);
+    expect(insertedRows.orders).toHaveLength(1);
+  });
+
+  it("imports a completed order too", async () => {
+    resetSupabaseMock(withAdminAndInsert());
+
+    await POST(makeRequest({ ...WOO_ORDER, status: "completed" }, { topic: "order.updated" }));
+
+    expect(insertedRows.orders).toHaveLength(1);
+  });
+
+  it("imports a paid order only once, however many updates follow it", async () => {
+    resetSupabaseMock({ ...withAdminAndInsert(), audit_logs: [{ data: [{ id: "audit-1" }], error: null }] });
+
+    const response = await POST(makeRequest(WOO_ORDER, { topic: "order.updated" }));
+
+    expect(response.status).toBe(200);
+    expect(insertedRows.orders).toBeUndefined();
+    expect(mockBroadcast).not.toHaveBeenCalled();
   });
 
   it("skips an order with no line items rather than creating a productless order", async () => {
