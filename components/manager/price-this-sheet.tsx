@@ -2,9 +2,9 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { ChevronDown, Copy, ExternalLink, FileText, Loader2, MessageCircle, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink, FileText, Loader2, MessageCircle, TriangleAlert, X } from "lucide-react";
 
-import { createQuoteEstimate, type QuoteRequestListItem } from "@/lib/actions/quote-requests";
+import { approveQuotePrice, createQuoteEstimate, type QuoteRequestListItem } from "@/lib/actions/quote-requests";
 import type { ItemResult, QuoteOption } from "@/lib/pricing/prime-pricing-engine";
 import {
   MARKUP_HELP,
@@ -385,12 +385,15 @@ export function PriceThisSheet({
   open,
   onOpenChange,
   onQuoted,
+  onChanged,
 }: {
   request: QuoteRequestListItem;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Called after WhatsApp / the QuickBooks estimate — the parent marks the request Quoted. */
+  /** Called after WhatsApp — the parent marks the request Quoted. */
   onQuoted: () => void;
+  /** Called after the price is approved or the estimate is made — the parent refetches the request. */
+  onChanged: () => void;
 }) {
   const [rows, setRows] = useState<PriceRow[]>(() => request.items.map((item, i) => buildRow(item, `${request.id}-${i}`)));
   const [markup, setMarkup] = useState("");
@@ -399,7 +402,11 @@ export function PriceThisSheet({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [estimateError, setEstimateError] = useState<string | null>(null);
-  const [estimate, setEstimate] = useState<{ docNumber: string | null; url: string } | null>(null);
+  const [approving, setApproving] = useState(false);
+  // The estimate lives on the request itself (so it survives closing the sheet and reloads); this only
+  // covers the moment between creating it and the list refetching.
+  const [justMade, setJustMade] = useState<{ docNumber: string | null; url: string } | null>(null);
+  const estimate = request.estimate ?? justMade;
 
   const quote = useMemo(() => priceQuote(rows, markup), [rows, markup]);
   const options = quote.options;
@@ -428,20 +435,48 @@ export function PriceThisSheet({
     if (request.status === "new") onQuoted();
   };
 
+  const approveCurrent = async (): Promise<boolean> => {
+    if (!selected) return false;
+    const result = await approveQuotePrice({
+      requestId: request.id,
+      quote: { option: choice, total: selected.total, lines: buildEstimateLines(rows, selected) },
+    });
+    if (!result.ok) {
+      toast.error(result.message);
+      return false;
+    }
+    onChanged();
+    return true;
+  };
+
+  const approvePrice = async () => {
+    setApproving(true);
+    try {
+      if (await approveCurrent()) toast.success("تم اعتماد السعر — الحين تقدرون تنشئون عرض السعر في QuickBooks من الكرت");
+    } finally {
+      setApproving(false);
+    }
+  };
+
   const createEstimate = async () => {
     if (!selected) return;
     setCreating(true);
     setEstimateError(null);
     try {
-      const result = await createQuoteEstimate({ requestId: request.id, lines: buildEstimateLines(rows, selected) });
+      // The estimate is made from the saved, approved price — so approve this one first.
+      if (!(await approveCurrent())) {
+        setConfirmOpen(false);
+        return;
+      }
+      const result = await createQuoteEstimate({ requestId: request.id });
       if (!result.ok) {
         setEstimateError(result.message);
         return;
       }
-      setEstimate({ docNumber: result.docNumber, url: result.url });
+      setJustMade({ docNumber: result.docNumber, url: result.url });
       setConfirmOpen(false);
       toast.success(`تم إنشاء عرض السعر في QuickBooks${result.docNumber ? ` #${result.docNumber}` : ""}`);
-      markQuoted();
+      onChanged();
     } catch (error) {
       setEstimateError(error instanceof Error ? error.message : "تعذّر إنشاء عرض السعر");
     } finally {
@@ -475,6 +510,16 @@ export function PriceThisSheet({
           </SheetHeader>
 
           <SheetBody className="flex flex-col gap-5">
+            {request.approvedQuote && (
+              <p className="flex items-center gap-2 rounded-2xl bg-success/10 px-4 py-3 text-sm font-medium">
+                <Check className="size-4 shrink-0 text-success" aria-hidden />
+                <span>
+                  السعر المعتمد: خيار {request.approvedQuote.option} —{" "}
+                  <span dir="ltr" className="font-bold tabular-nums">{kwd(request.approvedQuote.total)} KWD</span>
+                  {request.estimate ? " · عرض السعر موجود في QuickBooks" : " · اعتمدوا من جديد لو تغيّر السعر"}
+                </span>
+              </p>
+            )}
             <ul className="flex flex-col gap-4">
               {rows.map((row, index) => {
                 const result = quote.rows[index];
@@ -585,6 +630,11 @@ export function PriceThisSheet({
             ) : (
               <Button type="button" variant="success" className="min-h-12 flex-1" disabled>
                 <MessageCircle /> واتساب
+              </Button>
+            )}
+            {!estimate && (
+              <Button type="button" variant="outline" className="min-h-12 flex-1" disabled={!selected || approving} onClick={approvePrice}>
+                {approving ? <Loader2 className="animate-spin" /> : <Check />} اعتماد السعر
               </Button>
             )}
             {estimate ? (

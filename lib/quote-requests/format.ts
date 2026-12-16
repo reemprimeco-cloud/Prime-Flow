@@ -58,6 +58,11 @@ export function formatKuwaitMobile(mobile: string): string {
   return /^\d{8}$/.test(local) ? `${local.slice(0, 4)} ${local.slice(4)}` : mobile;
 }
 
+/** Where a QuickBooks estimate opens in QuickBooks Online. */
+export function quickBooksEstimateUrl(estimateId: string): string {
+  return `https://qbo.intuit.com/app/estimate?txnId=${encodeURIComponent(estimateId)}`;
+}
+
 /** wa.me link to the customer's number — opens a chat with no template needed (the person sending it is staff, from their own phone). */
 export function whatsappChatLink(mobile: string): string {
   return `https://wa.me/${mobile.replace(/\D/g, "")}`;

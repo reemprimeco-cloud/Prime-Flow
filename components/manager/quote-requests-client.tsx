@@ -19,6 +19,7 @@ import {
 import { quoteProductLabel, quoteProductPaper } from "@/lib/quote-requests/products";
 import { useRealtimeChannel } from "@/lib/realtime/use-realtime-channel";
 import { CHANNELS } from "@/lib/realtime/constants";
+import { CreateEstimateButton } from "@/components/manager/create-estimate-button";
 import { PriceThisSheet } from "@/components/manager/price-this-sheet";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -96,6 +97,11 @@ export function QuoteRequestsClient({ initialRequests }: { initialRequests: Quot
     const ok = await copyText(buildQuoteRequestText(request));
     if (ok) toast.success(`Copied ${request.requestNumber} — paste it to your pricer`);
     else toast.error("Couldn't copy — select the details and copy them by hand");
+  };
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["quote-requests"] });
+    queryClient.invalidateQueries({ queryKey: ["quote-requests-new-count"] });
   };
 
   const handleStatus = (request: QuoteRequestListItem, status: QuoteRequestStatus) => {
@@ -178,6 +184,7 @@ export function QuoteRequestsClient({ initialRequests }: { initialRequests: Quot
               busy={actioningId === request.id}
               onCopy={() => handleCopy(request)}
               onStatus={(status) => handleStatus(request, status)}
+              onChanged={refresh}
             />
           ))}
         </div>
@@ -191,11 +198,14 @@ function QuoteRequestCard({
   busy,
   onCopy,
   onStatus,
+  onChanged,
 }: {
   request: QuoteRequestListItem;
   busy: boolean;
   onCopy: () => void;
   onStatus: (status: QuoteRequestStatus) => void;
+  /** After the price is approved or an estimate is made — the list refetches. */
+  onChanged: () => void;
 }) {
   const [pricing, setPricing] = useState(false);
   const created = new Date(request.createdAt);
@@ -329,6 +339,16 @@ function QuoteRequestCard({
         </div>
       )}
 
+      {request.approvedQuote && (
+        <p className="flex items-center gap-2 rounded-xl bg-success/10 px-3 py-2 text-sm font-medium text-success-foreground">
+          <Check className="size-4 shrink-0 text-success" aria-hidden />
+          <span>
+            Approved price: <span className="font-bold tabular-nums">{request.approvedQuote.total.toFixed(3)} KWD</span>{" "}
+            <span className="text-muted-foreground">(option {request.approvedQuote.option})</span>
+          </span>
+        </p>
+      )}
+
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-4">
         <Button type="button" variant="primary" size="sm" onClick={onCopy}>
           <Copy /> Copy request
@@ -343,6 +363,7 @@ function QuoteRequestCard({
             <Calculator /> Price this
           </Button>
         )}
+        {request.status !== "closed" && <CreateEstimateButton request={request} onCreated={onChanged} />}
 
         <span className="flex-1" />
 
@@ -379,7 +400,13 @@ function QuoteRequestCard({
         )}
       </div>
       {/* Stays mounted so a QuickBooks estimate made in this sheet isn't forgotten (and made twice) on reopen. */}
-      <PriceThisSheet request={request} open={pricing} onOpenChange={setPricing} onQuoted={() => onStatus("quoted")} />
+      <PriceThisSheet
+        request={request}
+        open={pricing}
+        onOpenChange={setPricing}
+        onQuoted={() => onStatus("quoted")}
+        onChanged={onChanged}
+      />
     </Card>
   );
 }

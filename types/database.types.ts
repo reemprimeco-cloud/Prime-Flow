@@ -809,6 +809,7 @@ export type Database = {
       }
       quote_requests: {
         Row: {
+          approved_quote: Json | null
           created_at: string
           customer_mobile: string
           customer_name: string
@@ -826,10 +827,13 @@ export type Database = {
           preferred_date: string | null
           preferred_language: Database["public"]["Enums"]["order_language"]
           preferred_time: string | null
+          qb_estimate_id: string | null
+          qb_estimate_number: string | null
           request_seq: number
           status: Database["public"]["Enums"]["quote_request_status"]
         }
         Insert: {
+          approved_quote?: Json | null
           created_at?: string
           customer_mobile: string
           customer_name: string
@@ -847,10 +851,13 @@ export type Database = {
           preferred_date?: string | null
           preferred_language?: Database["public"]["Enums"]["order_language"]
           preferred_time?: string | null
+          qb_estimate_id?: string | null
+          qb_estimate_number?: string | null
           request_seq?: number
           status?: Database["public"]["Enums"]["quote_request_status"]
         }
         Update: {
+          approved_quote?: Json | null
           created_at?: string
           customer_mobile?: string
           customer_name?: string
@@ -868,6 +875,8 @@ export type Database = {
           preferred_date?: string | null
           preferred_language?: Database["public"]["Enums"]["order_language"]
           preferred_time?: string | null
+          qb_estimate_id?: string | null
+          qb_estimate_number?: string | null
           request_seq?: number
           status?: Database["public"]["Enums"]["quote_request_status"]
         }
