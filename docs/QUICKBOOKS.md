@@ -42,8 +42,9 @@ Intuit Developer app (`developer.intuit.com`, signed in as the QuickBooks compan
 
 The only write the app makes to QuickBooks: `createQuoteEstimate`
 (`lib/actions/quote-requests.ts`) → `createEstimate` in `lib/quickbooks/client.ts`.
-It creates an Estimate from the priced quote request — never an invoice, never
-emailed. Each line goes on its product's item (`lib/quote-requests/estimate-items.ts`),
+It creates an Estimate from the price the manager approved (`approveQuotePrice`
+saves it on the request first) — never an invoice, never emailed, and at most once
+per request (the estimate id is stored on `quote_requests`). Each line goes on its product's item (`lib/quote-requests/estimate-items.ts`),
 falling back to an active item named `Paper print` (or
 `QUICKBOOKS_ESTIMATE_ITEM_NAME`). The customer is looked up by display name
 (`:` replaced with `-`) and created when missing. See `docs/ORDER_REQUEST.md`.

@@ -127,10 +127,19 @@ ever sent automatically:
 - **نسخ الرسالة** — the Arabic message for the chosen option (no cost, markup,
   reserve or the 0.250 fee; English digits; `_www.primekw.net_`).
 - **واتساب** — opens `wa.me/<digits>?text=…`; marks the request Quoted.
-- **عرض سعر QuickBooks** — after a confirmation (customer + total) creates an
+- **اعتماد السعر** — saves the chosen option (A/B), its total and its lines on the
+  request (`quote_requests.approved_quote`, migration `0031`) and moves a New
+  request to Quoted. Nothing is sent to QuickBooks. The card then shows
+  *Approved price: 612.500 KWD* and a **Create estimate in QB** button.
+- **عرض سعر QuickBooks** (in the sheet) / **Create estimate in QB** (on the card)
+  — after a confirmation (customer + total) creates an
   **Estimate** (never an invoice, never emailed — no `BillEmail`, no `/send`)
-  with one line per item at the real qty and a 5–6 decimal unit price; marks the
-  request Quoted. The customer is matched in QuickBooks by display name, or
+  from the **approved** price — one line per item at the real qty and a 5–6
+  decimal unit price. The sheet button approves the current price first. The
+  estimate's id and number are stored on the request (`qb_estimate_id`,
+  `qb_estimate_number`), so the button turns into a link to the estimate and a
+  second tap can never make a second one; once an estimate exists the price can no
+  longer be re-approved (change it in QuickBooks). The customer is matched in QuickBooks by display name, or
   created with their mobile. Each line is booked on its product's own
   QuickBooks item (`lib/quote-requests/estimate-items.ts`: Cards, Brochure,
   Paper Sticker, Vinyl Stickers WaterProof, UV DTF Sticker, Booklet, Note Book, Paper Bag,

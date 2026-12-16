@@ -849,7 +849,7 @@ function byPriorityThenDelivery(a: EmployeeJobItem, b: EmployeeJobItem): number 
  */
 export function getDemoQuoteRequests(): QuoteRequestListItem[] {
   const now = new Date();
-  return [
+  const requests: Omit<QuoteRequestListItem, "approvedQuote" | "estimate">[] = [
     {
       id: "demo-qr-1",
       requestNumber: "Q-103",
@@ -914,6 +914,28 @@ export function getDemoQuoteRequests(): QuoteRequestListItem[] {
       files: [],
     },
   ];
+  // The Quoted one carries an approved price so the "Create estimate in QB" button shows in the demo.
+  return requests.map((request) =>
+    request.id === "demo-qr-3"
+      ? {
+          ...request,
+          approvedQuote: {
+            option: "A" as const,
+            total: 612.5,
+            lines: [
+              {
+                product: "paper_bag" as const,
+                description: "Paper Bag، 25×30×10 سم، طباعة شعار لونين",
+                qty: 1000,
+                unitPrice: 0.6125,
+                amount: 612.5,
+              },
+            ],
+          },
+          estimate: null,
+        }
+      : { ...request, approvedQuote: null, estimate: null }
+  );
 }
 
 export function getDemoMaterialRequests(): MaterialRequestListItem[] {
