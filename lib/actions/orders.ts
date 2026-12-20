@@ -150,6 +150,7 @@ export interface OrderDetail {
   armadaTrackingLink: string | null;
   armadaDriverName: string | null;
   armadaDriverPhone: string | null;
+  armadaDriverLocation: { latitude: number; longitude: number; updatedAt: string } | null;
   approved: boolean;
   designApprovalStatus: DesignApprovalStatus;
   designApprovalNote: string | null;
@@ -773,6 +774,14 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetail> {
     armadaTrackingLink: order.armada_tracking_link,
     armadaDriverName: order.armada_driver_name,
     armadaDriverPhone: order.armada_driver_phone,
+    armadaDriverLocation:
+      order.armada_driver_latitude != null && order.armada_driver_longitude != null && order.armada_driver_location_at
+        ? {
+            latitude: order.armada_driver_latitude,
+            longitude: order.armada_driver_longitude,
+            updatedAt: order.armada_driver_location_at,
+          }
+        : null,
     approved: order.approved,
     designApprovalStatus: order.design_approval_status,
     designApprovalNote: order.design_approval_note,

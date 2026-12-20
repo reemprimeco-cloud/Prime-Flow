@@ -499,6 +499,7 @@ export function getDemoOrderDetail(orderId: string): OrderDetail {
     armadaTrackingLink: null,
     armadaDriverName: null,
     armadaDriverPhone: null,
+    armadaDriverLocation: null,
     createdAt,
     updatedAt: new Date().toISOString(),
     assignedEmployees: order.assignedEmployees,
