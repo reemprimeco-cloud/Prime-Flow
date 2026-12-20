@@ -1,22 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const ENV_KEYS = ["ARMADA_API_KEY", "ARMADA_WEBHOOK_KEY", "ARMADA_ENV"] as const;
+const ENV_KEYS = ["ARMADA_API_KEY", "ARMADA_WEBHOOK_KEY", "ARMADA_ENV", "ARMADA_BRANCH_ID", "ARMADA_BRANCH_NAME"] as const;
 
 describe("createArmadaDelivery — address handling", () => {
   let originalEnv: Record<string, string | undefined>;
   let fetchMock: ReturnType<typeof vi.fn>;
+  let branchesResponse: { ok: boolean; status: number; json: () => Promise<unknown> };
 
   beforeEach(() => {
     originalEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
     process.env.ARMADA_API_KEY = "key_test";
     process.env.ARMADA_WEBHOOK_KEY = "webhook_key_test";
     delete process.env.ARMADA_ENV;
+    delete process.env.ARMADA_BRANCH_ID;
+    delete process.env.ARMADA_BRANCH_NAME;
 
-    fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ code: "del_1", status: "pending", trackingLink: "https://track", deliveryFee: 1.5 }),
-    }));
+    branchesResponse = { ok: true, status: 200, json: async () => [] };
+    fetchMock = vi.fn(async (url: string) =>
+      url.endsWith("/branches")
+        ? branchesResponse
+        : {
+            ok: true,
+            status: 200,
+            json: async () => ({ code: "del_1", status: "pending", trackingLink: "https://track", deliveryFee: 1.5 }),
+          }
+    );
     vi.stubGlobal("fetch", fetchMock);
   });
 
@@ -28,9 +36,13 @@ describe("createArmadaDelivery — address handling", () => {
     vi.unstubAllGlobals();
   });
 
+  async function resetBranchCache() {
+    (await import("./client")).resetArmadaBranchCache();
+  }
+
   function lastRequestBody(): Record<string, unknown> {
-    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    return JSON.parse(options.body as string);
+    const call = fetchMock.mock.calls.find(([url]) => (url as string).endsWith("/deliveries")) as [string, RequestInit];
+    return JSON.parse(call[1].body as string);
   }
 
   it("sends the structured Kuwait address as a nested shipping object when block/street/buildingNumber are all present", async () => {
@@ -96,5 +108,43 @@ describe("createArmadaDelivery — address handling", () => {
     );
     expect(body.platformData).not.toHaveProperty("shipping");
     expect(body.platformData).not.toHaveProperty("location");
+  });
+  const baseOrder = { orderId: "order-1", customerName: "A", customerPhone: "+96555011111", paymentType: "paid" as const, area: "x" };
+
+  it("sends ARMADA_BRANCH_ID as branchId and skips the branch lookup", async () => {
+    await resetBranchCache();
+    process.env.ARMADA_BRANCH_ID = "br_env";
+    const { createArmadaDelivery } = await import("./client");
+    await createArmadaDelivery(baseOrder);
+    expect(lastRequestBody().branchId).toBe("br_env");
+    expect(fetchMock.mock.calls.some(([url]) => (url as string).endsWith("/branches"))).toBe(false);
+  });
+
+  it("looks the branch up by name when no id is configured", async () => {
+    await resetBranchCache();
+    branchesResponse = {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [{ id: "br_a", name: "Other" }, { id: "br_dajeej", name: "PRIME PRINTING CO - Dajeej" }] }),
+    };
+    const { createArmadaDelivery } = await import("./client");
+    await createArmadaDelivery(baseOrder);
+    expect(lastRequestBody().branchId).toBe("br_dajeej");
+  });
+
+  it("uses the only branch when the account has exactly one", async () => {
+    await resetBranchCache();
+    branchesResponse = { ok: true, status: 200, json: async () => [{ _id: "br_only", name: "Whatever" }] };
+    const { createArmadaDelivery } = await import("./client");
+    await createArmadaDelivery(baseOrder);
+    expect(lastRequestBody().branchId).toBe("br_only");
+  });
+
+  it("still sends the delivery without a branchId when the lookup fails", async () => {
+    await resetBranchCache();
+    branchesResponse = { ok: false, status: 403, json: async () => ({ message: "no" }) };
+    const { createArmadaDelivery } = await import("./client");
+    await createArmadaDelivery(baseOrder);
+    expect(lastRequestBody()).not.toHaveProperty("branchId");
   });
 });
