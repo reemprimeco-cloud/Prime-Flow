@@ -63,6 +63,9 @@ vary order to order.
    ```
    https://<your-prime-flow-domain>/api/webhooks/armada
    ```
+   If "Send delivery test" returns 401, register it as
+   `https://<your-prime-flow-domain>/api/webhooks/armada?key=<ARMADA_WEBHOOK_KEY>`
+   (the test button doesn't send the Authorization header real deliveries do).
    Check all 5 event boxes: Accepted, En_route, Completed, Failed, Canceled.
    Click **Save changes**, then **Send delivery test** to confirm it reaches
    this app (should return a 200).

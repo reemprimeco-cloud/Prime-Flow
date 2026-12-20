@@ -28,6 +28,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
+import { POST as orderPOST } from "./route";
 import { POST as driverPOST } from "./driver/route";
 import { POST as walletPOST } from "./wallet/route";
 
@@ -81,6 +82,12 @@ describe("Armada driver + wallet webhooks", () => {
     expect(res.status).toBe(200);
     expect(inserts).toHaveLength(1);
     expect((inserts[0] as { row: { kind: string } }).row.kind).toBe("driver");
+  });
+
+  it("order-update webhook accepts the key in the query too (dashboard delivery test) and rejects without it", async () => {
+    expect((await orderPOST(req("http://x/armada", { code: "d1", orderStatus: "en_route" }))).status).toBe(401);
+    const res = await orderPOST(req("http://x/armada?key=webhook_key_123", { code: "d1", orderStatus: "en_route" }));
+    expect(res.status).toBe(200);
   });
 
   it("pushes to admins on a wallet alert and logs it", async () => {

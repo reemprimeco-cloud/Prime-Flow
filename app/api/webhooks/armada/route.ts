@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { broadcast, CHANNELS } from "@/lib/realtime/channels";
 import { recordAuditLog } from "@/lib/audit/log";
 import { applyOrderStatusTransition } from "@/lib/actions/status-transition";
-import { verifyArmadaWebhookKey } from "@/lib/armada/client";
+import { verifyArmadaRequest } from "@/lib/armada/client";
 
 /**
  * POST /api/webhooks/armada
@@ -15,7 +15,9 @@ import { verifyArmadaWebhookKey } from "@/lib/armada/client";
  *
  * Armada echoes ARMADA_WEBHOOK_KEY (the random secret we sent them at
  * delivery-creation time, NOT ARMADA_API_KEY) back in the Authorization
- * header of every call — verifyArmadaWebhookKey checks it before trusting
+ * header of real delivery callbacks. The dashboard's "Send delivery test"
+ * doesn't (it got a 401), so the key is also accepted as `?key=` on the
+ * registered URL — verifyArmadaRequest checks both before trusting
  * anything in the body. Fails closed: unset key or no/wrong header both
  * get rejected rather than silently accepted.
  *
@@ -40,7 +42,7 @@ export async function POST(request: Request) {
   if (!process.env.ARMADA_WEBHOOK_KEY) {
     return NextResponse.json({ error: "Armada webhook not configured" }, { status: 403 });
   }
-  if (!verifyArmadaWebhookKey(request.headers.get("authorization"))) {
+  if (!verifyArmadaRequest(request)) {
     return NextResponse.json({ error: "invalid webhook key" }, { status: 401 });
   }
 
