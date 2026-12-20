@@ -35,8 +35,10 @@ export async function POST(request: Request) {
   const supabase = createServiceClient();
   await supabase.from("armada_webhook_events").insert({ kind: "wallet", matched: true, payload: payload as Json });
 
-  const { balance, currency } = extractWalletAlert(payload);
-  const amount = balance != null ? ` Balance: ${balance}${currency ? ` ${currency}` : ""}.` : "";
+  const { balance, currency, warningLevel } = extractWalletAlert(payload);
+  const unit = currency ? ` ${currency}` : "";
+  const amount =
+    balance != null ? ` Balance: ${balance}${unit}${warningLevel != null ? ` (alert level ${warningLevel}${unit})` : ""}.` : "";
   await sendPushToAdmins({
     title: "Armada wallet is low",
     body: `Top up your Armada wallet so deliveries keep going out.${amount}`,

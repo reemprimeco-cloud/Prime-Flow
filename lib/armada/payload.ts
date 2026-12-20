@@ -70,6 +70,8 @@ export function extractDriverLocation(payload: unknown): DriverLocationUpdate | 
 export interface WalletAlert {
   balance: number | null;
   currency: string | null;
+  /** The threshold configured in the Armada dashboard (`warning_balance_level`). */
+  warningLevel: number | null;
 }
 
 /** Balance (and currency, if present) from a wallet-low-balance callback; both null when the shape is unknown. */
@@ -80,5 +82,6 @@ export function extractWalletAlert(payload: unknown): WalletAlert {
   return {
     balance: num(firstOf(sources, ["balance", "walletBalance", "currentBalance", "amount"])),
     currency: str(firstOf(sources, ["currency", "currencyCode"])),
+    warningLevel: num(firstOf(sources, ["warning_balance_level", "warningBalanceLevel", "threshold"])),
   };
 }

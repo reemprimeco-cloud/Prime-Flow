@@ -38,12 +38,20 @@ describe("extractDriverLocation", () => {
 
 describe("extractWalletAlert", () => {
   it("reads balance and currency from flat or nested payloads", () => {
-    expect(extractWalletAlert({ balance: 2.5, currency: "KWD" })).toEqual({ balance: 2.5, currency: "KWD" });
-    expect(extractWalletAlert({ wallet: { balance: "1.250" } })).toEqual({ balance: 1.25, currency: null });
+    expect(extractWalletAlert({ balance: 2.5, currency: "KWD" })).toEqual({ balance: 2.5, currency: "KWD", warningLevel: null });
+    expect(extractWalletAlert({ wallet: { balance: "1.250" } })).toEqual({ balance: 1.25, currency: null, warningLevel: null });
+  });
+
+  it("reads Armada's real wallet payload", () => {
+    expect(extractWalletAlert({ balance: 2, currency: "KWD", warning_balance_level: 10 })).toEqual({
+      balance: 2,
+      currency: "KWD",
+      warningLevel: 10,
+    });
   });
 
   it("returns nulls for an unknown shape", () => {
-    expect(extractWalletAlert({ hello: "world" })).toEqual({ balance: null, currency: null });
-    expect(extractWalletAlert(null)).toEqual({ balance: null, currency: null });
+    expect(extractWalletAlert({ hello: "world" })).toEqual({ balance: null, currency: null, warningLevel: null });
+    expect(extractWalletAlert(null)).toEqual({ balance: null, currency: null, warningLevel: null });
   });
 });
