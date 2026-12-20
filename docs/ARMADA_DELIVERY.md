@@ -74,6 +74,20 @@ order set to the Armada provider just falls back to the internal-staff
 notification path when it hits `ready_delivery`, same as if Armada were
 temporarily down.
 
+## Branch
+
+Armada rejects a delivery from a regular (merchant-level) API key that doesn't
+name a branch: `Regular API Key must have an associated branch.` -- the error
+all four early production attempts (#1087, #1109, #1117, #1182) failed with.
+`resolveArmadaBranchId` (`lib/armada/client.ts`) sends the branch as `branchId`
+on every delivery: `ARMADA_BRANCH_ID` if set, otherwise it lists the account's
+branches (`GET /branches`, covered by `branch:read`) and picks the single one,
+or the one whose name contains `ARMADA_BRANCH_NAME` (default "dajeej"). The
+branch is "PRIME PRINTING CO - Dajeej". The `branchId` field name and the list
+response shape are **not confirmed** against Armada's REST docs; one live test
+dispatch confirms them. If it still fails, the exact Armada error is in the
+`armada_delivery_dispatch_failed` audit entry.
+
 ## Address handling
 
 Armada computes its km-based delivery fee from a **structured Kuwait

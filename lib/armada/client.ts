@@ -75,6 +75,65 @@ export function toE164KuwaitPhone(rawPhone: string): string {
   return `+965${digitsAndPlus.replace(/^0+/, "")}`;
 }
 
+/**
+ * Armada rejects a delivery from a regular (merchant-level) API key unless it
+ * names the branch the courier picks up from ("Regular API Key must have an
+ * associated branch." -- the error all four production attempts hit).
+ *
+ * Resolution order: `ARMADA_BRANCH_ID` if set, otherwise the branch list
+ * (`GET /branches`, covered by the key's `branch:read` permission): the single
+ * branch if there is only one, else the one whose name contains
+ * `ARMADA_BRANCH_NAME` (default "dajeej"). A successful lookup is cached for
+ * the life of the server instance. Returns undefined when nothing resolves, so
+ * the create call still goes out and Armada's own error is what gets logged.
+ *
+ * The list response shape and the `branchId` body field are not confirmed
+ * against Armada's REST docs (unreachable from the dev environment) -- the
+ * parser accepts an array or `{branches|data|results: []}` with `id`/`_id`/
+ * `branchId`. One live test dispatch confirms it.
+ */
+let cachedBranchId: string | undefined;
+
+export function resetArmadaBranchCache(): void {
+  cachedBranchId = undefined;
+}
+
+interface ArmadaBranchRecord {
+  id?: string;
+  _id?: string;
+  branchId?: string;
+  name?: string;
+}
+
+function extractBranches(body: unknown): ArmadaBranchRecord[] {
+  if (Array.isArray(body)) return body as ArmadaBranchRecord[];
+  if (body && typeof body === "object") {
+    for (const key of ["branches", "data", "results"]) {
+      const value = (body as Record<string, unknown>)[key];
+      if (Array.isArray(value)) return value as ArmadaBranchRecord[];
+    }
+  }
+  return [];
+}
+
+export async function resolveArmadaBranchId(): Promise<string | undefined> {
+  const fromEnv = process.env.ARMADA_BRANCH_ID?.trim();
+  if (fromEnv) return fromEnv;
+  if (cachedBranchId) return cachedBranchId;
+
+  try {
+    const branches = extractBranches(await armadaFetch<unknown>("/branches", { method: "GET" }));
+    const wanted = (process.env.ARMADA_BRANCH_NAME ?? "dajeej").toLowerCase();
+    const match =
+      branches.length === 1 ? branches[0] : branches.find((b) => (b.name ?? "").toLowerCase().includes(wanted));
+    const id = match?.id ?? match?._id ?? match?.branchId;
+    if (id) cachedBranchId = String(id);
+    return cachedBranchId;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface CreateArmadaDeliveryInput {
   orderId: string;
   customerName: string;
@@ -149,10 +208,12 @@ export async function createArmadaDelivery(order: CreateArmadaDeliveryInput): Pr
     platformData.area = order.area;
   }
 
+  const branchId = await resolveArmadaBranchId();
+
   const result = await armadaFetch<ArmadaCreateDeliveryResponse>("/deliveries", {
     method: "POST",
     headers: { "order-webhook-key": webhookKey },
-    body: JSON.stringify({ platformName: "primeflow", platformData }),
+    body: JSON.stringify({ platformName: "primeflow", ...(branchId ? { branchId } : {}), platformData }),
   });
 
   return {
