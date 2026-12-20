@@ -34,6 +34,8 @@ export const runtime = "nodejs";
 interface ArmadaWebhookPayload {
   code?: string;
   orderStatus?: string;
+  /** Armada's driver-location callback names it `status`; the dashboard's delivery test may too. */
+  status?: string;
   driver?: { name?: string; phoneNumber?: string } | null;
   trackingLink?: string | null;
 }
@@ -53,9 +55,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid JSON body" }, { status: 400 });
   }
 
-  const { code, orderStatus, driver, trackingLink } = payload;
+  const { code, driver, trackingLink } = payload;
+  const orderStatus = payload.orderStatus ?? payload.status;
   if (!code || !orderStatus) {
-    return NextResponse.json({ error: "missing code/orderStatus" }, { status: 400 });
+    // Answer 200 so Armada doesn't retry or disable the webhook over a payload
+    // shape we don't know yet; the field names are logged to find out.
+    console.warn(`[armada webhook] payload without code/status, keys: ${Object.keys(payload ?? {}).join(",")}`);
+    return NextResponse.json({ received: true, skipped: "unrecognized payload" });
   }
 
   const supabase = createServiceClient();

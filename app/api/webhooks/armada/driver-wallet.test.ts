@@ -90,6 +90,16 @@ describe("Armada driver + wallet webhooks", () => {
     expect(res.status).toBe(200);
   });
 
+  it("an order-update payload without code/status is acknowledged with 200, not 400", async () => {
+    const res = await orderPOST(req("http://x/armada?key=webhook_key_123", { something: "else" }));
+    expect(res.status).toBe(200);
+  });
+
+  it("accepts `status` in place of `orderStatus`", async () => {
+    const res = await orderPOST(req("http://x/armada?key=webhook_key_123", { code: "TEST123", status: "en_route" }));
+    expect(res.status).toBe(200);
+  });
+
   it("pushes to admins on a wallet alert and logs it", async () => {
     const res = await walletPOST(req("http://x/wallet?key=webhook_key_123", { balance: 2.5, currency: "KWD" }));
     expect(res.status).toBe(200);
