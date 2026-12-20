@@ -279,3 +279,14 @@ export function verifyArmadaWebhookKey(headerValue: string | null): boolean {
   if (expectedBuf.length !== actualBuf.length) return false;
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
+
+/**
+ * Auth for the driver-location and wallet webhooks. Armada only echoes the
+ * `order-webhook-key` header on delivery callbacks, so for these two the key
+ * can also arrive as `?key=` on the URL registered in the Armada dashboard.
+ * Either one is accepted; same timing-safe compare, fails closed.
+ */
+export function verifyArmadaRequest(request: Request): boolean {
+  const queryKey = new URL(request.url).searchParams.get("key");
+  return verifyArmadaWebhookKey(request.headers.get("authorization")) || verifyArmadaWebhookKey(queryKey);
+}

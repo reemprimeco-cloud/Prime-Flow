@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Image from "next/image";
-import { format, parseISO } from "date-fns";
+import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { CheckCircle2, ExternalLink, FileClock, FileText, ImageIcon, Loader2, MapPin, MessageSquareText, Pencil, Send, ShieldAlert, ShieldCheck, Truck, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -383,6 +383,22 @@ export function OrderDetailDrawer({ orderId, open, onOpenChange, onEdit }: Order
                       {order.armadaDriverName && <DetailRow label="Driver" value={order.armadaDriverName} />}
                       {order.armadaDriverPhone && (
                         <DetailRow label="Driver Phone" value={<PhoneLink phone={order.armadaDriverPhone} />} />
+                      )}
+                      {order.armadaDriverLocation && order.status !== "delivered" && (
+                        <div className="flex items-center justify-between gap-4 text-sm">
+                          <span className="text-muted-foreground">
+                            Driver location · {formatDistanceToNow(parseISO(order.armadaDriverLocation.updatedAt), { addSuffix: true })}
+                          </span>
+                          <a
+                            href={`https://www.google.com/maps?q=${order.armadaDriverLocation.latitude},${order.armadaDriverLocation.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center gap-1 text-right font-medium text-secondary hover:underline"
+                          >
+                            Open in Maps
+                            <ExternalLink className="size-3.5 shrink-0" />
+                          </a>
+                        </div>
                       )}
                       {order.armadaTrackingLink && (
                         <div className="flex items-center justify-between gap-4 text-sm">

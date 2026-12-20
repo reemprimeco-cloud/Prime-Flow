@@ -88,6 +88,35 @@ response shape are **not confirmed** against Armada's REST docs; one live test
 dispatch confirms them. If it still fails, the exact Armada error is in the
 `armada_delivery_dispatch_failed` audit entry.
 
+## Driver location and wallet webhooks
+
+Two more callbacks, registered in the same Armada key screen
+(Automated Ordering > your key):
+
+| Armada field | URL to register |
+|---|---|
+| Driver location webhook (toggle on) | `https://flow.primekw.net/api/webhooks/armada/driver?key=<ARMADA_WEBHOOK_KEY>` |
+| Wallet low balance webhook | `https://flow.primekw.net/api/webhooks/armada/wallet?key=<ARMADA_WEBHOOK_KEY>` |
+
+Armada only echoes the webhook key in a header on the order-update callback,
+so these two take it as `?key=` (a matching `Authorization` header also works).
+Wrong or missing key is a 401.
+
+- **Driver location** (every 15-60 s per in-flight delivery): the position is
+  matched by delivery code and overwrites `orders.armada_driver_latitude/
+  longitude/location_at`. The order drawer shows "Driver location - 40 s ago"
+  with an Open in Maps link until the order is delivered. No realtime
+  broadcast and no audit row per ping.
+- **Wallet low balance**: pushes "Armada wallet is low" (with the balance when
+  the payload carries one) to every admin device, and logs the payload.
+
+`lib/armada/payload.ts` reads both payloads tolerantly (flat or nested
+`location`, `lat`/`latitude`, `balance`/`walletBalance`...) because Armada's
+payload docs weren't reachable. Anything the driver webhook can't match to an
+order (the dashboard's "Send driver test") is kept in `armada_webhook_events`
+and answered 200, so the real shape can be read from that table and the parser
+tightened. Migration: `0032_armada_driver_wallet_webhooks.sql`.
+
 ## Address handling
 
 Armada computes its km-based delivery fee from a **structured Kuwait

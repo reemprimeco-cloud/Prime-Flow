@@ -19,6 +19,30 @@ export type Database = {
   }
   public: {
     Tables: {
+      armada_webhook_events: {
+        Row: {
+          created_at: string
+          id: string
+          kind: string
+          matched: boolean
+          payload: Json | null
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          kind: string
+          matched?: boolean
+          payload?: Json | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: string
+          matched?: boolean
+          payload?: Json | null
+        }
+        Relationships: []
+      }
       audit_logs: {
         Row: {
           action: Database["public"]["Enums"]["audit_action"]
@@ -530,6 +554,9 @@ export type Database = {
           armada_delivery_code: string | null
           armada_delivery_fee: number | null
           armada_delivery_status: string | null
+          armada_driver_latitude: number | null
+          armada_driver_location_at: string | null
+          armada_driver_longitude: number | null
           armada_driver_name: string | null
           armada_driver_phone: string | null
           armada_tracking_link: string | null
@@ -582,6 +609,9 @@ export type Database = {
           armada_delivery_code?: string | null
           armada_delivery_fee?: number | null
           armada_delivery_status?: string | null
+          armada_driver_latitude?: number | null
+          armada_driver_location_at?: string | null
+          armada_driver_longitude?: number | null
           armada_driver_name?: string | null
           armada_driver_phone?: string | null
           armada_tracking_link?: string | null
@@ -634,6 +664,9 @@ export type Database = {
           armada_delivery_code?: string | null
           armada_delivery_fee?: number | null
           armada_delivery_status?: string | null
+          armada_driver_latitude?: number | null
+          armada_driver_location_at?: string | null
+          armada_driver_longitude?: number | null
           armada_driver_name?: string | null
           armada_driver_phone?: string | null
           armada_tracking_link?: string | null
