@@ -93,6 +93,8 @@ export function toE164KuwaitPhone(rawPhone: string): string {
  * `branchId`. One live test dispatch confirms it.
  */
 let cachedBranchId: string | undefined;
+/** Why the last branch lookup came up empty -- appended to a failed dispatch's error so the audit log says what was (not) sent. */
+let lastBranchNote = "";
 
 export function resetArmadaBranchCache(): void {
   cachedBranchId = undefined;
@@ -102,6 +104,8 @@ interface ArmadaBranchRecord {
   id?: string;
   _id?: string;
   branchId?: string;
+  code?: string;
+  branchCode?: string;
   name?: string;
 }
 
@@ -122,14 +126,23 @@ export async function resolveArmadaBranchId(): Promise<string | undefined> {
   if (cachedBranchId) return cachedBranchId;
 
   try {
-    const branches = extractBranches(await armadaFetch<unknown>("/branches", { method: "GET" }));
+    const body = await armadaFetch<unknown>("/branches", { method: "GET" });
+    const branches = extractBranches(body);
     const wanted = (process.env.ARMADA_BRANCH_NAME ?? "dajeej").toLowerCase();
     const match =
       branches.length === 1 ? branches[0] : branches.find((b) => (b.name ?? "").toLowerCase().includes(wanted));
-    const id = match?.id ?? match?._id ?? match?.branchId;
-    if (id) cachedBranchId = String(id);
+    const id = match?.id ?? match?._id ?? match?.branchId ?? match?.code ?? match?.branchCode;
+    if (id) {
+      cachedBranchId = String(id);
+      lastBranchNote = "";
+    } else {
+      const keys = branches[0] ? Object.keys(branches[0]).join(",") : "none";
+      lastBranchNote = `branch lookup returned ${branches.length} branch(es), no usable id (fields: ${keys})`;
+    }
     return cachedBranchId;
-  } catch {
+  } catch (error) {
+    const status = error instanceof ArmadaApiError ? error.status : undefined;
+    lastBranchNote = `branch lookup failed${status ? ` (${status})` : ""}: ${error instanceof Error ? error.message : String(error)}`;
     return undefined;
   }
 }
@@ -210,11 +223,19 @@ export async function createArmadaDelivery(order: CreateArmadaDeliveryInput): Pr
 
   const branchId = await resolveArmadaBranchId();
 
-  const result = await armadaFetch<ArmadaCreateDeliveryResponse>("/deliveries", {
-    method: "POST",
-    headers: { "order-webhook-key": webhookKey },
-    body: JSON.stringify({ platformName: "primeflow", ...(branchId ? { branchId } : {}), platformData }),
-  });
+  let result: ArmadaCreateDeliveryResponse;
+  try {
+    result = await armadaFetch<ArmadaCreateDeliveryResponse>("/deliveries", {
+      method: "POST",
+      headers: { "order-webhook-key": webhookKey },
+      body: JSON.stringify({ platformName: "primeflow", ...(branchId ? { branchId } : {}), platformData }),
+    });
+  } catch (error) {
+    if (error instanceof ArmadaApiError) {
+      error.message = `${error.message} [branchId ${branchId ? `sent (${branchId})` : `not sent${lastBranchNote ? `: ${lastBranchNote}` : ""}`}]`;
+    }
+    throw error;
+  }
 
   return {
     code: result.code,
