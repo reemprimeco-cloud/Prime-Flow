@@ -16,6 +16,7 @@ import {
   notifyOrderStatusChanged,
 } from "@/lib/notifications/service";
 import { dispatchArmadaDelivery } from "@/lib/armada/dispatch";
+import { notifyStoreOfStatus } from "@/lib/store/status-notice";
 import type { OrderDeliveryProvider, OrderStatus } from "@/types/database.types";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -232,6 +233,10 @@ export async function applyOrderStatusTransition(
 
     await broadcast(CHANNELS.production, "order.updated", { orderId });
   });
+
+  // Separate from the block above so a failed WhatsApp or courier call can't
+  // stop the online store from hearing that its order is ready.
+  await runAfterResponse(`store notice ${current.order_number} -> ${status}`, () => notifyStoreOfStatus([orderId], status));
 
   // The caller's own screen refreshes through react-query (and everyone
   // else's through the broadcast above), so there's no "/dashboard"

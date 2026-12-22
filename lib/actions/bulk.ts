@@ -7,6 +7,8 @@ import { isDemoMode } from "@/lib/demo/mode";
 import { broadcast, CHANNELS } from "@/lib/realtime/channels";
 import { recordAuditLog } from "@/lib/audit/log";
 import { deleteOrder } from "@/lib/actions/orders";
+import { notifyStoreOfStatus } from "@/lib/store/status-notice";
+import { runAfterResponse } from "@/lib/utils/after-response";
 import { notifyEmployeeJobAssigned, notifyOrderStatusChanged } from "@/lib/notifications/service";
 import { normalizeNotificationPreferences } from "@/lib/notifications/constants";
 import type { OrderPriority } from "@/types/database.types";
@@ -168,6 +170,7 @@ export async function bulkMarkCompleted(orderIds: string[]): Promise<BulkResult>
     });
 
     await broadcast(CHANNELS.production, "order.updated", { bulk: true });
+    await runAfterResponse(`store notice (bulk completed ${ids.length})`, () => notifyStoreOfStatus(ids, "completed"));
   }
 
   return { requested: orderIds.length, succeeded: eligible.length, skipped: orderIds.length - eligible.length };

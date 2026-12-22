@@ -25,6 +25,7 @@ import {
 import { recordAuditLog } from "@/lib/audit/log";
 import { runAfterResponse } from "@/lib/utils/after-response";
 import { applyOrderStatusTransition } from "@/lib/actions/status-transition";
+import { notifyStoreOfStatus } from "@/lib/store/status-notice";
 import {
   notifyEmployeeHighPriorityAssigned,
   notifyEmployeeJobAssigned,
@@ -1821,6 +1822,7 @@ export async function overrideOrderStatus(orderId: string, newStatus: OrderStatu
   });
 
   await broadcast(CHANNELS.production, "order.updated", { orderId });
+  await runAfterResponse(`store notice (override) -> ${newStatus}`, () => notifyStoreOfStatus([orderId], newStatus));
 }
 
 export async function deleteOrderFile(fileId: string): Promise<void> {
